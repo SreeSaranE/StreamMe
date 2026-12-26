@@ -16,6 +16,8 @@ export interface Movie {
   duration_seconds: number | null;
   poster_file_id: string | null;
   poster_mime_type: string | null;
+  poster_url: string | null;
+  overview: string | null;
   subtitle_file_id: string | null;
   added_at: string;
   synced_at: string;
@@ -87,4 +89,11 @@ export async function signOut() {
 export function driveUrl(id: string, type: string, size?: number) {
   const q = new URLSearchParams({ type, ...(size ? { size: String(size) } : {}) });
   return `/drive/${id}?${q}`;
+}
+
+export function posterSrc(movie: Movie): string | null {
+  if (movie.poster_file_id && movie.poster_mime_type) {
+    return driveUrl(movie.poster_file_id, movie.poster_mime_type);
+  }
+  return movie.poster_url || null;
 }

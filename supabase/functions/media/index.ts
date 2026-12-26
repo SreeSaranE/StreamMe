@@ -2,7 +2,16 @@
 //   token - gives an allowed user a short-lived, read-only Drive token
 //   sync  - scans the shared "media" folder into the movies table
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { type DriveFile, toMovies } from './library.ts';
+import {
+  buildTmdbRequest,
+  type DriveFile,
+  pickTmdbMatch,
+  type TmdbMovieResult,
+  toMovies,
+} from './library.ts';
+
+const MAX_TMDB_PER_SYNC = 60;
+const TMDB_BATCH_SIZE = 5;
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const secretKey = env('SUPABASE_SECRET_KEYS')
@@ -73,6 +82,36 @@ async function list(q: string, token: string): Promise<DriveFile[]> {
   return files;
 }
 
+async function fetchTmdb(
+  title: string,
+  year: number | null,
+  token: string,
+): Promise<{ poster_url: string | null; overview: string | null } | null> {
+  const query = async (y: number | null): Promise<TmdbMovieResult[] | null> => {
+    try {
+      const { url, headers } = buildTmdbRequest(title, y, token);
+      const res = await fetch(url, { headers });
+      if (!res.ok) {
+        console.error(`TMDB search failed (${res.status}) for "${title}":`, await res.text());
+        return null;
+      }
+      const body = await res.json();
+      return Array.isArray(body.results) ? body.results : [];
+    } catch (err) {
+      console.error(`TMDB search error for "${title}":`, err);
+      return null;
+    }
+  };
+
+  let results = await query(year);
+  if (results === null) return null;
+  if (year !== null && results.length === 0) {
+    results = await query(null);
+    if (results === null) return null;
+  }
+  return pickTmdbMatch(results, year);
+}
+
 async function sync() {
   const { accessToken } = await driveToken();
   let root = env('DRIVE_FOLDER_ID');
@@ -104,8 +143,49 @@ async function sync() {
   // deleted, so history and favorites survive.
   const syncedAt = new Date().toISOString();
   if (rows.length) {
-    const { error } = await db.from('movies')
-      .upsert(rows.map((r) => ({ ...r, available: true, synced_at: syncedAt })));
+    const { data: prevRows, error: prevErr } = await db
+      .from('movies')
+      .select('drive_file_id, name, poster_url, overview, tmdb_checked');
+    if (prevErr) throw prevErr;
+
+    const existing = new Map(
+      (prevRows ?? []).map((r) => [r.drive_file_id as string, r]),
+    );
+    const tmdbToken = (env('TMDB_TOKEN') || env('TMDB_API_KEY')).trim();
+
+    const enriched = rows.map((r) => {
+      const prev = existing.get(r.drive_file_id);
+      return {
+        ...r,
+        poster_url: (prev?.poster_url as string | null | undefined) ?? null,
+        overview: (prev?.overview as string | null | undefined) ?? null,
+        tmdb_checked: Boolean(prev?.tmdb_checked),
+        available: true,
+        synced_at: syncedAt,
+      };
+    });
+
+    if (tmdbToken) {
+      const pending = enriched.filter((r) => {
+        const prev = existing.get(r.drive_file_id);
+        return !prev || !prev.tmdb_checked || prev.name !== r.name;
+      }).slice(0, MAX_TMDB_PER_SYNC);
+
+      for (let i = 0; i < pending.length; i += TMDB_BATCH_SIZE) {
+        const batch = pending.slice(i, i + TMDB_BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (row) => {
+            const match = await fetchTmdb(row.title, row.year, tmdbToken);
+            if (!match) return;
+            row.poster_url = match.poster_url;
+            row.overview = match.overview;
+            row.tmdb_checked = true;
+          }),
+        );
+      }
+    }
+
+    const { error } = await db.from('movies').upsert(enriched);
     if (error) throw error;
   }
   const { error } = await db.from('movies').update({ available: false }).lt('synced_at', syncedAt);
@@ -144,6 +224,11 @@ Deno.serve(async (req) => {
     return reply({ error: 'Unknown action' }, 400);
   } catch (e) {
     console.error(e);
-    return reply({ error: e instanceof Error ? e.message : 'Server error' }, 500);
+    const message = e instanceof Error
+      ? e.message
+      : typeof e === 'object' && e !== null && 'message' in e && typeof e.message === 'string'
+        ? e.message
+        : 'Server error';
+    return reply({ error: message }, 500);
   }
 });
