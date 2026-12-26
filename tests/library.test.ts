@@ -1,6 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { buildTmdbRequest, parseTitle, pickTmdbMatch, TMDB_IMAGE_BASE, toMovies } from '../supabase/functions/media/library.ts';
-import { formatDuration, formatTime, resumeAt, srtToVtt } from '../src/playback.ts';
+import {
+  buildTmdbRequest,
+  chunkRows,
+  fetchAllRows,
+  parseTitle,
+  parseTrackMeta,
+  pickTmdbMatch,
+  TMDB_IMAGE_BASE,
+  toMovies,
+} from '../supabase/functions/media/library.ts';
+import {
+  formatDuration,
+  formatNativeAudioLabel,
+  formatTime,
+  resolveSubtitles,
+  resumeAt,
+  srtToVtt,
+} from '../src/playback.ts';
 import { DEFAULT_PREFERENCES, resolveTheme } from '../src/preferences.ts';
 import { buildGoogleFontsUrl, FONT_CONFIG } from '../src/typography.ts';
 
@@ -16,16 +32,43 @@ describe('parseTitle', () => {
 
 describe('toMovies', () => {
   it('attaches sidecar poster and preferred subtitle, skips non-videos', () => {
-    const file = (id: string, name: string, mimeType = 'application/octet-stream') => ({ id, name, mimeType, size: '10' });
+    const file = (id: string, name: string, mimeType = 'application/octet-stream', size = '10') => ({ id, name, mimeType, size });
     const movies = toMovies([
       file('v', 'Up (2009).mp4', 'video/mp4'),
       file('p', 'Up (2009).png', 'image/png'),
       file('fr', 'Up (2009).fr.srt'),
       file('en', 'Up (2009).en.srt'),
+      file('ensdh', 'Up (2009).en.sdh.srt'),
+      file('fr2', 'Up (2009).fra.srt'),
+      file('a1', 'Up (2009).hi.m4a', 'video/mp4', '500'),
+      file('a2', 'Up (2009).ja.opus', 'audio/ogg', '400'),
+      file('a0', 'Up (2009).es.mp3', 'audio/mpeg', '0'),
       file('x', 'notes.txt', 'text/plain'),
     ], 'Kids');
     expect(movies).toHaveLength(1);
-    expect(movies[0]).toMatchObject({ drive_file_id: 'v', poster_file_id: 'p', poster_mime_type: 'image/png', subtitle_file_id: 'en', folder: 'Kids' });
+    expect(movies[0]).toMatchObject({
+      drive_file_id: 'v',
+      poster_file_id: 'p',
+      poster_mime_type: 'image/png',
+      subtitle_file_id: 'en',
+      folder: 'Kids',
+    });
+    expect(movies[0].subtitles).toEqual([
+      { id: 'en', lang: 'en', label: 'English' },
+      { id: 'ensdh', lang: 'en', label: 'English (SDH)' },
+      { id: 'fr', lang: 'fr', label: 'French' },
+      { id: 'fr2', lang: 'fr', label: 'French 2' },
+    ]);
+    expect(movies[0].audio_tracks).toEqual([
+      { id: 'a1', lang: 'hi', label: 'Hindi', mime_type: 'audio/mp4', size: 500 },
+      { id: 'a2', lang: 'ja', label: 'Japanese', mime_type: 'audio/ogg', size: 400 },
+    ]);
+  });
+
+  it('parses track metadata suffixes and qualifiers', () => {
+    expect(parseTrackMeta('', 'Subtitles')).toEqual({ lang: 'und', label: 'Subtitles' });
+    expect(parseTrackMeta('eng.forced', 'Subtitles')).toEqual({ lang: 'en', label: 'English (Forced)' });
+    expect(parseTrackMeta('commentary', 'Alternate Audio')).toEqual({ lang: 'und', label: 'Commentary' });
   });
 });
 
@@ -46,6 +89,22 @@ describe('playback', () => {
     expect(formatDuration(null)).toBe('');
     expect(formatDuration(2700)).toBe('45m');
     expect(formatDuration(6960)).toBe('1h 56m');
+  });
+  it('resolves subtitles with legacy fallback and formats native audio labels', () => {
+    expect(resolveSubtitles({ subtitle_file_id: null, subtitles: [] })).toEqual([]);
+    expect(resolveSubtitles({ subtitle_file_id: 'old', subtitles: null })).toEqual([
+      { id: 'old', lang: 'en', label: 'Subtitles' },
+    ]);
+    expect(
+      resolveSubtitles({
+        subtitle_file_id: 'old',
+        subtitles: [{ id: 's1', lang: 'hi', label: 'Hindi' }],
+      }),
+    ).toEqual([{ id: 's1', lang: 'hi', label: 'Hindi' }]);
+    expect(formatNativeAudioLabel('Director Commentary', 'en', 0)).toBe('Director Commentary');
+    expect(formatNativeAudioLabel('', 'jpn', 1)).toBe('Japanese');
+    expect(formatNativeAudioLabel('', 'tlh', 2)).toBe('TLH');
+    expect(formatNativeAudioLabel('', '', 0)).toBe('Track 1');
   });
 });
 
@@ -135,5 +194,61 @@ describe('typography', () => {
         weights: { regular: 400, medium: 500, semibold: 600, bold: 600 },
       }),
     ).toBe('https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600&display=swap');
+  });
+});
+
+describe('pagination helpers', () => {
+  it('stops after a single partial page', async () => {
+    const ranges: Array<[number, number]> = [];
+    const rows = await fetchAllRows<number>(async (from, to) => {
+      ranges.push([from, to]);
+      return { data: [1, 2], error: null };
+    }, 5);
+    expect(rows).toEqual([1, 2]);
+    expect(ranges).toEqual([[0, 4]]);
+  });
+
+  it('fetches across multiple pages using inclusive ranges', async () => {
+    const dataset = [10, 20, 30, 40, 50];
+    const ranges: Array<[number, number]> = [];
+    const rows = await fetchAllRows<number>(async (from, to) => {
+      ranges.push([from, to]);
+      return { data: dataset.slice(from, to + 1), error: null };
+    }, 2);
+    expect(rows).toEqual(dataset);
+    expect(ranges).toEqual([[0, 1], [2, 3], [4, 5]]);
+  });
+
+  it('terminates cleanly when total rows are an exact multiple of pageSize', async () => {
+    const dataset = [1, 2, 3, 4];
+    const ranges: Array<[number, number]> = [];
+    const rows = await fetchAllRows<number>(async (from, to) => {
+      ranges.push([from, to]);
+      return { data: dataset.slice(from, to + 1), error: null };
+    }, 2);
+    expect(rows).toEqual(dataset);
+    expect(ranges).toEqual([[0, 1], [2, 3], [4, 5]]);
+  });
+
+  it('handles empty and null pages', async () => {
+    expect(await fetchAllRows(async () => ({ data: [], error: null }), 2)).toEqual([]);
+    expect(await fetchAllRows(async () => ({ data: null, error: null }), 2)).toEqual([]);
+  });
+
+  it('propagates errors immediately without fetching further pages', async () => {
+    const boom = new Error('query failed');
+    let calls = 0;
+    await expect(
+      fetchAllRows(async () => {
+        calls += 1;
+        return { data: null, error: boom };
+      }, 2),
+    ).rejects.toBe(boom);
+    expect(calls).toBe(1);
+  });
+
+  it('chunks rows into batches and handles empty input', () => {
+    expect(chunkRows([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
+    expect(chunkRows([], 2)).toEqual([]);
   });
 });

@@ -5,6 +5,20 @@ export const supabase = createClient(
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
 );
 
+export interface SubtitleTrack {
+  id: string;
+  lang: string;
+  label: string;
+}
+
+export interface AudioTrackOption {
+  id: string;
+  lang: string;
+  label: string;
+  mime_type: string;
+  size: number;
+}
+
 export interface Movie {
   drive_file_id: string;
   name: string;
@@ -19,6 +33,8 @@ export interface Movie {
   poster_url: string | null;
   overview: string | null;
   subtitle_file_id: string | null;
+  subtitles?: SubtitleTrack[] | null;
+  audio_tracks?: AudioTrackOption[] | null;
   added_at: string;
   synced_at: string;
 }

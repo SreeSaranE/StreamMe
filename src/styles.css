@@ -708,6 +708,71 @@ svg.ico {
 .speed-menu button:hover { background: var(--hover); color: var(--text); }
 .speed-menu button.active { background: var(--active); color: var(--text); }
 
+.tracks-wrap { position: relative; }
+.tracks-menu {
+  position: absolute;
+  bottom: 40px;
+  right: 0;
+  min-width: 170px;
+  max-width: min(420px, calc(100vw - 32px));
+  max-height: min(320px, 50dvh);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--r);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  z-index: 20;
+}
+.tracks-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.tracks-grid.two-col {
+  grid-template-columns: repeat(2, minmax(150px, 1fr));
+  gap: 10px;
+}
+.tracks-col {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.tracks-head {
+  padding: 4px 10px;
+  font-size: 0.68rem;
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.tracks-col button {
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 0.8rem;
+  font-weight: var(--fw-medium);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--muted);
+  text-align: left;
+}
+.tracks-col button span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tracks-col button:hover { background: var(--hover); color: var(--text); }
+.tracks-col button.active { background: var(--active); color: var(--text); }
+
+@media (max-width: 600px) {
+  .tracks-grid.two-col {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Below Video */
 .player-below {
   max-width: 1080px;
