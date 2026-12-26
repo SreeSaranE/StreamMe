@@ -6,5 +6,4 @@ dist/
 *service-account*.json
 supabase/.temp/
 supabase/functions/.env
-others/
-logs/
+ideas/
