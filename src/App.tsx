@@ -70,8 +70,8 @@ export default function App() {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <div className="auth-mark" aria-hidden="true">M</div>
-          <h1>MY MEDIA</h1>
+          <div className="auth-mark" aria-hidden="true">S</div>
+          <h1>StreamMe</h1>
           <button
             className="btn btn-pri auth-btn"
             type="button"
@@ -127,30 +127,30 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
   useEffect(() => {
     switch (route.name) {
       case 'home':
-        document.title = 'My Media';
+        document.title = 'StreamMe';
         break;
       case 'mylist':
-        document.title = 'My List — My Media';
+        document.title = 'My List — StreamMe';
         break;
       case 'history':
-        document.title = 'History — My Media';
+        document.title = 'History — StreamMe';
         break;
       case 'folder':
-        document.title = `${route.folder} — My Media`;
+        document.title = `${route.folder} — StreamMe`;
         break;
       case 'search':
-        document.title = 'Search — My Media';
+        document.title = 'Search — StreamMe';
         break;
       case 'settings':
-        document.title = 'Settings — My Media';
+        document.title = 'Settings — StreamMe';
         break;
       case 'watch': {
         const movie = movies.find((m) => m.drive_file_id === route.id);
-        document.title = movie ? `${movie.title} — My Media` : 'My Media';
+        document.title = movie ? `${movie.title} — StreamMe` : 'StreamMe';
         break;
       }
       case 'not-found':
-        document.title = 'Not Found — My Media';
+        document.title = 'Not Found — StreamMe';
         break;
     }
   }, [route, movies]);
@@ -276,7 +276,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <div className="auth-mark" aria-hidden="true">M</div>
+          <div className="auth-mark" aria-hidden="true">S</div>
           <h1 className="sentence">Not authorized</h1>
           <p>This Google account does not have access.</p>
           <button className="btn auth-btn" type="button" onClick={signOut}>
@@ -291,7 +291,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <div className="auth-mark" aria-hidden="true">M</div>
+          <div className="auth-mark" aria-hidden="true">S</div>
           {error ? (
             <>
               <p className="auth-error">{error}</p>
