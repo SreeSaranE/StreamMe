@@ -15,7 +15,7 @@ const NOISE = /\b(2160p|1080p|720p|480p|4k|bluray|blu-ray|web-?dl|webrip|hdrip|b
 
 const base = (name: string) => name.replace(/\.[^.]+$/, '').toLowerCase();
 
-export const isVideo = (f: DriveFile) => f.mimeType.startsWith('video/') || VIDEO_EXT.test(f.name);
+const isVideo = (f: DriveFile) => f.mimeType.startsWith('video/') || VIDEO_EXT.test(f.name);
 
 export function parseTitle(name: string): { title: string; year: number | null } {
   let s = name.replace(/\.[^.]+$/, '').replace(/[._]+/g, ' ');
@@ -55,4 +55,67 @@ export function toMovies(files: DriveFile[], folder: string) {
       modified_time: video.modifiedTime ?? null,
     };
   });
+}
+
+export interface TmdbMovieResult {
+  id: number;
+  title?: string;
+  release_date?: string;
+  poster_path?: string | null;
+  overview?: string | null;
+}
+
+export const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p/w500';
+
+export function buildTmdbRequest(
+  title: string,
+  year: number | null,
+  token: string,
+): { url: string; headers: Record<string, string> } {
+  const params = new URLSearchParams({
+    query: title,
+    include_adult: 'false',
+    language: 'en-US',
+    ...(year ? { year: String(year) } : {}),
+  });
+  const headers: Record<string, string> = { Accept: 'application/json' };
+  if (token.includes('.')) {
+    headers.Authorization = `Bearer ${token}`;
+  } else {
+    params.set('api_key', token);
+  }
+  return {
+    url: `https://api.themoviedb.org/3/search/movie?${params}`,
+    headers,
+  };
+}
+
+export function pickTmdbMatch(
+  results: TmdbMovieResult[],
+  year: number | null,
+): { poster_url: string | null; overview: string | null } {
+  if (!results.length) return { poster_url: null, overview: null };
+
+  const releaseYear = (r: TmdbMovieResult) => {
+    const m = /^(\d{4})/.exec(r.release_date ?? '');
+    return m ? Number(m[1]) : null;
+  };
+  const withPoster = results.filter((r) => Boolean(r.poster_path));
+  const pool = withPoster.length ? withPoster : results;
+
+  let match: TmdbMovieResult | undefined;
+  if (year !== null) {
+    match =
+      pool.find((r) => releaseYear(r) === year) ??
+      pool.find((r) => {
+        const y = releaseYear(r);
+        return y !== null && Math.abs(y - year) <= 1;
+      });
+  }
+  match ??= pool[0] ?? results[0];
+
+  return {
+    poster_url: match.poster_path ? `${TMDB_IMAGE_BASE}${match.poster_path}` : null,
+    overview: match.overview?.trim() || null,
+  };
 }

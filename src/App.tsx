@@ -1,44 +1,159 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { ApiError, getDriveToken, signOut, startStreaming, supabase, syncLibrary, type Movie, type Progress } from './api.ts';
-import Browse from './components/Browse.tsx';
-import Player from './components/Player.tsx';
+import {
+  ApiError,
+  getDriveToken,
+  signOut,
+  startStreaming,
+  supabase,
+  syncLibrary,
+  type Movie,
+  type Progress,
+} from './api.ts';
+import Layout from './components/Layout.tsx';
+import FolderPage from './pages/FolderPage.tsx';
+import HistoryPage from './pages/HistoryPage.tsx';
+import HomePage from './pages/HomePage.tsx';
+import MyListPage from './pages/MyListPage.tsx';
+import NotFoundPage from './pages/NotFoundPage.tsx';
+import SearchPage from './pages/SearchPage.tsx';
+import SettingsPage from './pages/SettingsPage.tsx';
+import WatchPage from './pages/WatchPage.tsx';
+import {
+  applyPreferencesToDom,
+  loadPreferences,
+  savePreferences,
+  type Preferences,
+} from './preferences.ts';
+import { useRoute } from './router.tsx';
 
 let streaming: Promise<void> | null = null;
 
 export default function App() {
   const [session, setSession] = useState<Session | null>();
+  const [prefs, setPrefs] = useState<Preferences>(() => loadPreferences());
+
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
     return () => data.subscription.unsubscribe();
   }, []);
 
-  if (session === undefined) return <p className="center">Loading…</p>;
-  if (!session) {
+  useEffect(() => {
+    applyPreferencesToDom(prefs);
+    savePreferences(prefs);
+  }, [prefs]);
+
+  useEffect(() => {
+    if (prefs.themeMode !== 'system' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => applyPreferencesToDom(prefs);
+    media.addEventListener?.('change', onChange);
+    return () => media.removeEventListener?.('change', onChange);
+  }, [prefs]);
+
+  const updatePrefs = useCallback((patch: Partial<Preferences>) => {
+    setPrefs((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  if (session === undefined) {
     return (
-      <main className="center">
-        <h1>My Media</h1>
-        <button
-          className="primary"
-          onClick={() => supabase.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: location.origin } })}
-        >
-          Sign in with Google
-        </button>
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div className="spinner" aria-label="Loading" />
+          <p>Loading…</p>
+        </div>
       </main>
     );
   }
-  return <Library key={session.user.id} />;
+
+  if (!session) {
+    return (
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div className="auth-mark" aria-hidden="true">M</div>
+          <h1>MY MEDIA</h1>
+          <button
+            className="btn btn-pri auth-btn"
+            type="button"
+            onClick={() =>
+              supabase.auth.signInWithOAuth({
+                provider: 'google',
+                options: { redirectTo: location.origin },
+              })
+            }
+          >
+            Continue with Google
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  return <Library key={session.user.id} session={session} prefs={prefs} onUpdatePrefs={updatePrefs} />;
 }
 
-function Library() {
+interface LibraryProps {
+  session: Session;
+  prefs: Preferences;
+  onUpdatePrefs: (patch: Partial<Preferences>) => void;
+}
+
+function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
+  const route = useRoute();
   const [movies, setMovies] = useState<Movie[]>([]);
   const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
-  const [playing, setPlaying] = useState<Movie | null>(null);
   const [ready, setReady] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const toastTimerRef = useRef<number | undefined>(undefined);
+  const syncIntervalRef = useRef(prefs.syncIntervalMinutes);
+  syncIntervalRef.current = prefs.syncIntervalMinutes;
+
+  const userEmail = session.user.email ?? '';
+
+  const notify = useCallback((message: string) => {
+    setToastMsg(message);
+    window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2000);
+  }, []);
+
+  useEffect(() => () => window.clearTimeout(toastTimerRef.current), []);
+
+  // Update document title to match the active route.
+  useEffect(() => {
+    switch (route.name) {
+      case 'home':
+        document.title = 'My Media';
+        break;
+      case 'mylist':
+        document.title = 'My List — My Media';
+        break;
+      case 'history':
+        document.title = 'History — My Media';
+        break;
+      case 'folder':
+        document.title = `${route.folder} — My Media`;
+        break;
+      case 'search':
+        document.title = 'Search — My Media';
+        break;
+      case 'settings':
+        document.title = 'Settings — My Media';
+        break;
+      case 'watch': {
+        const movie = movies.find((m) => m.drive_file_id === route.id);
+        document.title = movie ? `${movie.title} — My Media` : 'My Media';
+        break;
+      }
+      case 'not-found':
+        document.title = 'Not Found — My Media';
+        break;
+    }
+  }, [route, movies]);
 
   const load = useCallback(async () => {
     const [m, p, f] = await Promise.all([
@@ -54,88 +169,270 @@ function Library() {
     return m.data as Movie[];
   }, []);
 
-  const sync = useCallback(async () => {
-    setSyncing(true);
-    setError('');
-    try {
-      await syncLibrary();
-      await load();
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setSyncing(false);
-    }
-  }, [load]);
+  const sync = useCallback(
+    async (showToast = true) => {
+      setSyncing(true);
+      setError('');
+      try {
+        await syncLibrary();
+        await load();
+        if (showToast) notify('Library synced');
+      } catch (e) {
+        setError((e as Error).message);
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [load, notify],
+  );
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       try {
-        await getDriveToken(); // also checks authorization
+        await getDriveToken();
         await (streaming ??= startStreaming());
         const current = await load();
+        if (cancelled) return;
         setReady(true);
-        const newest = Math.max(0, ...current.map((m) => Date.parse(m.synced_at)));
-        if (Date.now() - newest > 10 * 60_000) await sync();
+        const intervalMin = syncIntervalRef.current;
+        if (intervalMin > 0) {
+          const newest = Math.max(0, ...current.map((m) => Date.parse(m.synced_at) || 0));
+          if (Date.now() - newest > intervalMin * 60_000) await sync(false);
+        }
       } catch (e) {
+        if (cancelled) return;
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) setDenied(true);
         else setError((e as Error).message);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [load, sync]);
 
-  async function toggleFavorite(movie: Movie) {
-    const id = movie.drive_file_id;
-    const next = new Set(favorites);
-    const had = next.delete(id);
-    if (!had) next.add(id);
-    setFavorites(next);
-    const { error } = had
-      ? await supabase.from('favorites').delete().eq('drive_file_id', id)
-      : await supabase.from('favorites').insert({ drive_file_id: id });
-    if (error) {
-      setFavorites(favorites);
-      setError(error.message);
+  const toggleFavorite = useCallback(
+    async (movie: Movie) => {
+      const id = movie.drive_file_id;
+      let added = false;
+      setFavorites((prev) => {
+        const next = new Set(prev);
+        if (next.has(id)) {
+          next.delete(id);
+          added = false;
+        } else {
+          next.add(id);
+          added = true;
+        }
+        return next;
+      });
+      const { error: err } = added
+        ? await supabase.from('favorites').insert({ drive_file_id: id })
+        : await supabase.from('favorites').delete().eq('drive_file_id', id);
+      if (err) {
+        setFavorites((prev) => {
+          const reverted = new Set(prev);
+          if (added) reverted.delete(id);
+          else reverted.add(id);
+          return reverted;
+        });
+        setError(err.message);
+      } else {
+        notify(added ? 'Saved to My List' : 'Removed from My List');
+      }
+    },
+    [notify],
+  );
+
+  const clearProgress = useCallback(
+    async (driveFileId: string) => {
+      const { error: err } = await supabase
+        .from('watch_progress')
+        .delete()
+        .eq('drive_file_id', driveFileId);
+      if (err) {
+        setError(err.message);
+        return;
+      }
+      setProgress((prev) => {
+        const next = { ...prev };
+        delete next[driveFileId];
+        return next;
+      });
+      notify('Progress reset');
+    },
+    [notify],
+  );
+
+  const folders = useMemo(() => {
+    const names = new Set<string>();
+    for (const m of movies) {
+      if (m.folder) names.add(m.folder);
     }
-  }
+    return [...names].sort((a, b) => a.localeCompare(b));
+  }, [movies]);
 
   if (denied) {
     return (
-      <main className="center">
-        <p>This Google account is not authorized.</p>
-        <button onClick={signOut}>Use another account</button>
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div className="auth-mark" aria-hidden="true">M</div>
+          <h1 className="sentence">Not authorized</h1>
+          <p>This Google account does not have access.</p>
+          <button className="btn auth-btn" type="button" onClick={signOut}>
+            Switch account
+          </button>
+        </div>
       </main>
     );
   }
+
   if (!ready) {
     return (
-      <main className="center">
-        <p>{error || 'Loading…'}</p>
-        {error && <button onClick={() => location.reload()}>Retry</button>}
-        {error && <button onClick={signOut}>Sign out</button>}
+      <main className="auth-screen">
+        <div className="auth-card">
+          <div className="auth-mark" aria-hidden="true">M</div>
+          {error ? (
+            <>
+              <p className="auth-error">{error}</p>
+              <div className="auth-actions">
+                <button className="btn btn-pri" type="button" onClick={() => location.reload()}>
+                  Retry
+                </button>
+                <button className="btn" type="button" onClick={signOut}>
+                  Sign out
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="spinner" aria-label="Loading" />
+              <p>Loading…</p>
+            </>
+          )}
+        </div>
       </main>
     );
   }
-  if (playing) {
+
+  const toast = toastMsg ? (
+    <div className="toast-wrap" aria-live="polite">
+      <div className="toast">{toastMsg}</div>
+    </div>
+  ) : null;
+
+  // Full-viewport distraction-free player (outside sidebar shell).
+  if (route.name === 'watch') {
     return (
-      <Player
-        movie={playing}
-        saved={progress[playing.drive_file_id]}
-        onProgress={(p) => setProgress((all) => ({ ...all, [p.drive_file_id]: p }))}
-        onClose={() => setPlaying(null)}
-      />
+      <>
+        <WatchPage
+          id={route.id}
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          prefs={prefs}
+          onProgress={(p) => setProgress((all) => ({ ...all, [p.drive_file_id]: p }))}
+          onClearProgress={clearProgress}
+          onFavorite={toggleFavorite}
+        />
+        {toast}
+      </>
     );
   }
+
+  let page;
+  switch (route.name) {
+    case 'home':
+      page = (
+        <HomePage
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          syncing={syncing}
+          error={error}
+          onFavorite={toggleFavorite}
+          onSync={() => sync(true)}
+        />
+      );
+      break;
+    case 'mylist':
+      page = (
+        <MyListPage
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          error={error}
+          onFavorite={toggleFavorite}
+        />
+      );
+      break;
+    case 'history':
+      page = (
+        <HistoryPage
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          error={error}
+          onFavorite={toggleFavorite}
+        />
+      );
+      break;
+    case 'folder':
+      page = (
+        <FolderPage
+          folder={route.folder}
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          error={error}
+          onFavorite={toggleFavorite}
+        />
+      );
+      break;
+    case 'search':
+      page = (
+        <SearchPage
+          query={route.query}
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          error={error}
+          onFavorite={toggleFavorite}
+        />
+      );
+      break;
+    case 'settings':
+      page = (
+        <SettingsPage
+          prefs={prefs}
+          movies={movies}
+          syncing={syncing}
+          userEmail={userEmail}
+          onUpdatePrefs={onUpdatePrefs}
+          onSync={() => sync(true)}
+          onSignOut={signOut}
+        />
+      );
+      break;
+    case 'not-found':
+      page = <NotFoundPage />;
+      break;
+  }
+
   return (
-    <Browse
-      movies={movies}
-      progress={progress}
-      favorites={favorites}
-      syncing={syncing}
-      error={error}
-      onPlay={setPlaying}
-      onFavorite={toggleFavorite}
-      onSync={sync}
-      onSignOut={signOut}
-    />
+    <>
+      <Layout
+        route={route}
+        folders={folders}
+        syncing={syncing}
+        collapsed={prefs.sidebarCollapsed}
+        userEmail={userEmail}
+        onSync={() => sync(true)}
+        onToggleCollapse={() => onUpdatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed })}
+      >
+        {page}
+      </Layout>
+      {toast}
+    </>
   );
 }
