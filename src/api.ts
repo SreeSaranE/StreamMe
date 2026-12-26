@@ -49,6 +49,24 @@ async function media<T>(action: 'token' | 'sync'): Promise<T> {
   return data as T;
 }
 
+const PAGE_SIZE = 1000;
+
+export async function fetchAllRows<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  pageSize = PAGE_SIZE,
+): Promise<T[]> {
+  if (pageSize <= 0) throw new RangeError('pageSize must be positive');
+  const rows: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await fetchPage(from, from + pageSize - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows;
+}
+
 export const syncLibrary = () => media<{ count: number }>('sync');
 
 let token: { value: string; expiresAt: number } | null = null;

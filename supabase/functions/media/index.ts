@@ -4,10 +4,13 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import {
   buildTmdbRequest,
+  chunkRows,
   type DriveFile,
+  fetchAllRows,
   pickTmdbMatch,
   type TmdbMovieResult,
   toMovies,
+  UPSERT_BATCH_SIZE,
 } from './library.ts';
 
 const MAX_TMDB_PER_SYNC = 60;
@@ -143,22 +146,29 @@ async function sync() {
   // deleted, so history and favorites survive.
   const syncedAt = new Date().toISOString();
   if (rows.length) {
-    const { data: prevRows, error: prevErr } = await db
-      .from('movies')
-      .select('drive_file_id, name, poster_url, overview, tmdb_checked');
-    if (prevErr) throw prevErr;
-
-    const existing = new Map(
-      (prevRows ?? []).map((r) => [r.drive_file_id as string, r]),
+    const prevRows = await fetchAllRows<{
+      drive_file_id: string;
+      name: string;
+      poster_url: string | null;
+      overview: string | null;
+      tmdb_checked: boolean;
+    }>((from, to) =>
+      db
+        .from('movies')
+        .select('drive_file_id, name, poster_url, overview, tmdb_checked')
+        .order('drive_file_id')
+        .range(from, to),
     );
+
+    const existing = new Map(prevRows.map((r) => [r.drive_file_id, r]));
     const tmdbToken = (env('TMDB_TOKEN') || env('TMDB_API_KEY')).trim();
 
     const enriched = rows.map((r) => {
       const prev = existing.get(r.drive_file_id);
       return {
         ...r,
-        poster_url: (prev?.poster_url as string | null | undefined) ?? null,
-        overview: (prev?.overview as string | null | undefined) ?? null,
+        poster_url: prev?.poster_url ?? null,
+        overview: prev?.overview ?? null,
         tmdb_checked: Boolean(prev?.tmdb_checked),
         available: true,
         synced_at: syncedAt,
@@ -185,8 +195,10 @@ async function sync() {
       }
     }
 
-    const { error } = await db.from('movies').upsert(enriched);
-    if (error) throw error;
+    for (const batch of chunkRows(enriched, UPSERT_BATCH_SIZE)) {
+      const { error } = await db.from('movies').upsert(batch);
+      if (error) throw error;
+    }
   }
   const { error } = await db.from('movies').update({ available: false }).lt('synced_at', syncedAt);
   if (error) throw error;

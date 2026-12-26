@@ -119,3 +119,31 @@ export function pickTmdbMatch(
     overview: match.overview?.trim() || null,
   };
 }
+
+const PAGE_SIZE = 1000;
+export const UPSERT_BATCH_SIZE = 500;
+
+export async function fetchAllRows<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  pageSize = PAGE_SIZE,
+): Promise<T[]> {
+  if (pageSize <= 0) throw new RangeError('pageSize must be positive');
+  const rows: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await fetchPage(from, from + pageSize - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows;
+}
+
+export function chunkRows<T>(rows: T[], size = UPSERT_BATCH_SIZE): T[][] {
+  if (size <= 0) throw new RangeError('chunk size must be positive');
+  const chunks: T[][] = [];
+  for (let i = 0; i < rows.length; i += size) {
+    chunks.push(rows.slice(i, i + size));
+  }
+  return chunks;
+}

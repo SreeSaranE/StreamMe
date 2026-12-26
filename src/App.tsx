@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   ApiError,
+  fetchAllRows,
   getDriveToken,
   signOut,
   startStreaming,
@@ -156,17 +157,31 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
   }, [route, movies]);
 
   const load = useCallback(async () => {
-    const [m, p, f] = await Promise.all([
-      supabase.from('movies').select('*').eq('available', true).order('title'),
-      supabase.from('watch_progress').select('*'),
-      supabase.from('favorites').select('drive_file_id'),
+    const [movieRows, progressRows, favoriteRows] = await Promise.all([
+      fetchAllRows<Movie>((from, to) =>
+        supabase
+          .from('movies')
+          .select('*')
+          .eq('available', true)
+          .order('title')
+          .order('drive_file_id')
+          .range(from, to),
+      ),
+      fetchAllRows<Progress>((from, to) =>
+        supabase.from('watch_progress').select('*').order('drive_file_id').range(from, to),
+      ),
+      fetchAllRows<{ drive_file_id: string }>((from, to) =>
+        supabase
+          .from('favorites')
+          .select('drive_file_id')
+          .order('drive_file_id')
+          .range(from, to),
+      ),
     ]);
-    const failed = m.error ?? p.error ?? f.error;
-    if (failed) throw failed;
-    setMovies(m.data as Movie[]);
-    setProgress(Object.fromEntries((p.data as Progress[]).map((r) => [r.drive_file_id, r])));
-    setFavorites(new Set(f.data!.map((r) => r.drive_file_id as string)));
-    return m.data as Movie[];
+    setMovies(movieRows);
+    setProgress(Object.fromEntries(progressRows.map((r) => [r.drive_file_id, r])));
+    setFavorites(new Set(favoriteRows.map((r) => r.drive_file_id)));
+    return movieRows;
   }, []);
 
   const sync = useCallback(
