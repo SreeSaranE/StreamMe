@@ -1,0 +1,3 @@
+[functions.media]
+# The function validates the user's token itself (see index.ts).
+verify_jwt = false

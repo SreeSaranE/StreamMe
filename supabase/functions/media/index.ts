@@ -1,0 +1,149 @@
+// The only server code. Holds the Google service account key and:
+//   token - gives an allowed user a short-lived, read-only Drive token
+//   sync  - scans the shared "media" folder into the movies table
+import { createClient } from 'npm:@supabase/supabase-js@2';
+import { type DriveFile, toMovies } from './library.ts';
+
+const env = (k: string) => Deno.env.get(k) ?? '';
+const secretKey = env('SUPABASE_SECRET_KEYS')
+  ? JSON.parse(env('SUPABASE_SECRET_KEYS')).default
+  : env('SUPABASE_SERVICE_ROLE_KEY');
+const db = createClient(env('SUPABASE_URL'), secretKey, { auth: { persistSession: false } });
+
+const FOLDER = 'application/vnd.google-apps.folder';
+let cached: { accessToken: string; expiresAt: number } | null = null;
+
+const b64url = (data: Uint8Array | string) => {
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+
+async function driveToken() {
+  if (cached && cached.expiresAt - Date.now() > 10 * 60_000) return cached;
+  const sa = JSON.parse(env('GOOGLE_SERVICE_ACCOUNT'));
+  const der = Uint8Array.from(
+    atob(sa.private_key.replace(/-----[^-]+-----|\s/g, '')),
+    (c) => c.charCodeAt(0),
+  );
+  const key = await crypto.subtle.importKey(
+    'pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'],
+  );
+  const now = Math.floor(Date.now() / 1000);
+  const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64url(JSON.stringify({
+    iss: sa.client_email,
+    scope: 'https://www.googleapis.com/auth/drive.readonly',
+    aud: 'https://oauth2.googleapis.com/token',
+    iat: now,
+    exp: now + 3600,
+  }))}`;
+  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+  const res = await fetch('https://oauth2.googleapis.com/token', {
+    method: 'POST',
+    body: new URLSearchParams({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: `${unsigned}.${b64url(new Uint8Array(sig))}`,
+    }),
+  });
+  if (!res.ok) throw new Error(`Google token request failed: ${await res.text()}`);
+  const body = await res.json();
+  cached = { accessToken: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 };
+  return cached;
+}
+
+async function list(q: string, token: string): Promise<DriveFile[]> {
+  const files: DriveFile[] = [];
+  let pageToken = '';
+  do {
+    const params = new URLSearchParams({
+      q,
+      pageSize: '1000',
+      fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,videoMediaMetadata(durationMillis))',
+      supportsAllDrives: 'true',
+      includeItemsFromAllDrives: 'true',
+      ...(pageToken && { pageToken }),
+    });
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) throw new Error(`Drive list failed: ${await res.text()}`);
+    const body = await res.json();
+    files.push(...body.files);
+    pageToken = body.nextPageToken ?? '';
+  } while (pageToken);
+  return files;
+}
+
+async function sync() {
+  const { accessToken } = await driveToken();
+  let root = env('DRIVE_FOLDER_ID');
+  if (!root) {
+    const found = await list(`name = 'media' and mimeType = '${FOLDER}' and trashed = false`, accessToken);
+    if (found.length !== 1) {
+      throw new Error(found.length
+        ? 'Several "media" folders are shared with the service account. Set DRIVE_FOLDER_ID.'
+        : 'No "media" folder found. Share it with the service account email.');
+    }
+    root = found[0].id;
+  }
+
+  const rows: ReturnType<typeof toMovies> = [];
+  const queue = [{ id: root, path: '' }];
+  const seen = new Set<string>();
+  while (queue.length) {
+    const { id, path } = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const children = await list(`'${id}' in parents and trashed = false`, accessToken);
+    rows.push(...toMovies(children, path));
+    for (const c of children) {
+      if (c.mimeType === FOLDER) queue.push({ id: c.id, path: path ? `${path} / ${c.name}` : c.name });
+    }
+  }
+
+  // Written only after the whole scan succeeded. Missing files are hidden, not
+  // deleted, so history and favorites survive.
+  const syncedAt = new Date().toISOString();
+  if (rows.length) {
+    const { error } = await db.from('movies')
+      .upsert(rows.map((r) => ({ ...r, available: true, synced_at: syncedAt })));
+    if (error) throw error;
+  }
+  const { error } = await db.from('movies').update({ available: false }).lt('synced_at', syncedAt);
+  if (error) throw error;
+  return rows.length;
+}
+
+Deno.serve(async (req) => {
+  const origins = env('ALLOWED_ORIGIN').split(',').map((o) => o.trim());
+  const origin = req.headers.get('Origin') ?? '';
+  const cors = {
+    'Access-Control-Allow-Origin': origins.includes(origin) ? origin : origins[0],
+    Vary: 'Origin',
+    'Access-Control-Allow-Headers': 'authorization, apikey, content-type, x-client-info',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  };
+  const reply = (body: unknown, status = 200) =>
+    Response.json(body, { status, headers: { ...cors, 'Cache-Control': 'no-store' } });
+  if (req.method === 'OPTIONS') return new Response(null, { headers: cors });
+  if (req.method !== 'POST') return reply({ error: 'Method not allowed' }, 405);
+
+  try {
+    const jwt = req.headers.get('Authorization')?.replace(/^Bearer /, '') ?? '';
+    const { data: { user } } = await db.auth.getUser(jwt);
+    if (!user?.email || !user.app_metadata.providers?.includes('google')) {
+      return reply({ error: 'Sign in required' }, 401);
+    }
+    const { data: allowed, error } = await db.from('allowed_users')
+      .select('email').eq('email', user.email.toLowerCase()).maybeSingle();
+    if (error) throw error;
+    if (!allowed) return reply({ error: 'This account is not authorized' }, 403);
+
+    const { action } = await req.json();
+    if (action === 'token') return reply(await driveToken());
+    if (action === 'sync') return reply({ count: await sync() });
+    return reply({ error: 'Unknown action' }, 400);
+  } catch (e) {
+    console.error(e);
+    return reply({ error: e instanceof Error ? e.message : 'Server error' }, 500);
+  }
+});

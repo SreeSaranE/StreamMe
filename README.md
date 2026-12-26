@@ -1,0 +1,162 @@
+# My Media
+
+A small streaming web app for the videos in a Google Drive folder named `media`.
+React front end on static hosting, Supabase for sign-in and data, no server of your own.
+
+## Feasibility and limitations
+
+**Verdict: feasible for direct play. It is not a Jellyfin replacement if your files need transcoding.**
+
+### Streaming from Drive
+
+| Topic | Reality |
+| --- | --- |
+| Seeking | Works. The Drive API accepts HTTP `Range` requests. |
+| Authentication | `<video>` cannot send an `Authorization` header. A service worker (`public/sw.js`) adds it. |
+| Transcoding | None. Drive sends the original file, so your connection must keep up with its bitrate. |
+| Quotas | Drive can temporarily refuse downloads of a file that was fetched very heavily. This is unlikely with 3 users. |
+| Google AI Pro | Gives you storage. It does not change what the browser can play. |
+
+### Browser playback
+
+| File | Result |
+| --- | --- |
+| MP4 with H.264 video and AAC audio | Plays everywhere. Recommended. |
+| MKV | Unreliable, especially on iPhone. Convert to MP4. |
+| HEVC / H.265 | Depends on the device's hardware. |
+| AC3, DTS, TrueHD audio | Often silent or fails. Convert to AAC. |
+| Subtitles inside the file | Not shown. Use a `.srt` or `.vtt` file next to the movie. |
+
+To repackage an MKV that already has H.264 video, without re-encoding the picture:
+
+```sh
+ffmpeg -i in.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 192k -movflags +faststart out.mp4
+```
+
+### Authentication design
+
+Reading your Drive with your own Google login would need the restricted `drive.readonly`
+scope. That brings an "unverified app" warning, refresh tokens that expire weekly while the
+app is in testing mode, and tokens that can read your **entire** Drive.
+
+This app uses a **service account** instead:
+
+1. You share only the `media` folder with it, as Viewer.
+2. A Supabase Edge Function holds its key and gives authorized users a one-hour, read-only token.
+3. Users sign in with Google using only basic profile and email.
+
+```
+Browser ── Google sign-in ──> Supabase Auth
+Browser ── "token" / "sync" ──> Edge Function "media" ──> Google
+Browser ── video bytes (Range) ─────────────────────────> Google Drive
+```
+
+Video never passes through Supabase or your web host.
+
+### Security notes
+
+- An authorized user could copy the one-hour token from their browser and download anything
+  in `media`. Put only content they may have in that folder.
+- Removing someone stops new tokens. A token they already hold lasts up to one hour.
+- The 3-user limit is enforced in the database. Every table has row level security.
+
+### Other limits
+
+- A free Supabase project pauses after about a week without activity. Restore it from the dashboard.
+- The library view shows up to 1000 videos (Supabase's default row limit).
+
+## Setup
+
+You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accounts.
+
+### 1. Google Cloud
+
+1. Create a project at <https://console.cloud.google.com> and enable the **Google Drive API**.
+2. Go to **IAM & Admin → Service Accounts**, create one (no roles needed), then
+   **Keys → Add key → JSON**. Keep this file outside this folder. It is a password.
+3. In Google Drive, share the `media` folder with the service account's email address as **Viewer**.
+4. Go to **Google Auth Platform**, set the audience to **External**, and publish the app.
+   Add no Drive scopes.
+5. Under **Clients**, create an **OAuth client ID** of type **Web application** with this
+   redirect URI: `https://YOUR-PROJECT-REF.supabase.co/auth/v1/callback`
+   (the project reference comes from step 2 below).
+
+### 2. Supabase
+
+1. Create a project at <https://supabase.com>.
+2. **Authentication → Sign In / Providers**: enable **Google** with the client ID and secret
+   from step 1.5. **Disable the Email provider.**
+3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`.
+4. In the SQL editor, add up to 3 people (lowercase Google addresses):
+
+   ```sql
+   insert into public.allowed_users (email) values
+     ('you@gmail.com'),
+     ('family@gmail.com');
+   ```
+
+5. Deploy the function:
+
+   ```sh
+   npx supabase login
+   npx supabase functions deploy media --project-ref YOUR-PROJECT-REF
+   ```
+
+6. **Edge Functions → Secrets**, add:
+
+   | Name | Value |
+   | --- | --- |
+   | `GOOGLE_SERVICE_ACCOUNT` | the whole contents of the JSON key file |
+   | `ALLOWED_ORIGIN` | your site URL(s), comma separated, no trailing slash |
+   | `DRIVE_FOLDER_ID` | optional: the last part of the folder's URL. Needed only if several folders are named `media`. |
+
+### 3. Run locally
+
+Copy `.env.example` to `.env` and fill in the project URL and **publishable** key
+(**Project Settings → API Keys**). Add `http://localhost:5173` to `ALLOWED_ORIGIN` and to
+**Authentication → URL Configuration → Redirect URLs**.
+
+```sh
+npm install
+npm run dev
+```
+
+### 4. Deploy to Cloudflare Pages
+
+```sh
+npm run build
+npx wrangler pages deploy dist --project-name my-media
+```
+
+The build reads `.env`, so no hosting variables are needed. Then take the URL it prints and:
+
+1. Set it as **Site URL** and add it to **Redirect URLs** in Supabase.
+2. Add it to the `ALLOWED_ORIGIN` secret.
+
+On your phone, open the URL and choose **Add to Home Screen**.
+
+## Using it
+
+- Add videos to `media` (subfolders become rows). The library rescans when opened, at most
+  every 10 minutes, or when you tap **Refresh**.
+- Poster: an image with the same name, such as `Arrival (2016).jpg` beside `Arrival (2016).mp4`.
+- Subtitles: `Arrival (2016).srt` or `Arrival (2016).en.srt`.
+- Your position is saved every 10 seconds and when you pause, seek or leave.
+
+## Troubleshooting
+
+| Symptom | Fix |
+| --- | --- |
+| `No "media" folder found` | Share the folder with the service account email. |
+| "This Google account is not authorized" | Add the address to `allowed_users`. |
+| Request blocked by CORS | `ALLOWED_ORIGIN` must match the site URL exactly. |
+| "Streaming did not start" | Reload normally. A forced reload bypasses service workers. |
+| File will not play | Check codecs with `ffprobe file`, then convert as above. |
+| Cannot create a service account key | Your Google organization blocks it. Use a project under a personal account. |
+
+## Development
+
+```sh
+npm test        # title parsing, subtitles, resume logic, service worker ranges
+npm run build   # type check and production build
+```

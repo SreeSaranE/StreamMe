@@ -1,0 +1,90 @@
+import { createClient, FunctionsHttpError } from '@supabase/supabase-js';
+
+export const supabase = createClient(
+  import.meta.env.VITE_SUPABASE_URL,
+  import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
+);
+
+export interface Movie {
+  drive_file_id: string;
+  name: string;
+  title: string;
+  year: number | null;
+  folder: string;
+  mime_type: string;
+  size: number;
+  duration_seconds: number | null;
+  poster_file_id: string | null;
+  poster_mime_type: string | null;
+  subtitle_file_id: string | null;
+  added_at: string;
+  synced_at: string;
+}
+
+export interface Progress {
+  drive_file_id: string;
+  position_seconds: number;
+  duration_seconds: number;
+  completed: boolean;
+  updated_at: string;
+}
+
+export class ApiError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+
+async function media<T>(action: 'token' | 'sync'): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('media', { body: { action } });
+  if (error instanceof FunctionsHttpError) {
+    const body = await error.context.json().catch(() => ({}));
+    throw new ApiError(body.error ?? error.message, error.context.status);
+  }
+  if (error) throw error;
+  return data as T;
+}
+
+export const syncLibrary = () => media<{ count: number }>('sync');
+
+let token: { value: string; expiresAt: number } | null = null;
+let pending: Promise<{ value: string; expiresAt: number }> | null = null;
+
+export async function getDriveToken() {
+  if (token && token.expiresAt - Date.now() > 5 * 60_000) return token;
+  pending ??= media<{ accessToken: string; expiresAt: number }>('token')
+    .then((t) => (token = { value: t.accessToken, expiresAt: t.expiresAt }))
+    .finally(() => (pending = null));
+  return pending;
+}
+
+export async function startStreaming() {
+  if (!('serviceWorker' in navigator)) throw new Error('This browser cannot stream (no service worker).');
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data?.type !== 'need-token') return;
+    getDriveToken().then((t) => e.ports[0].postMessage(t), () => e.ports[0].postMessage(null));
+  });
+  navigator.serviceWorker.startMessages();
+  await navigator.serviceWorker.register('/sw.js');
+  if (navigator.serviceWorker.controller) return;
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Streaming did not start. Reload the page.')), 8000);
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      clearTimeout(timer);
+      resolve();
+    }, { once: true });
+  });
+}
+
+export async function signOut() {
+  token = null;
+  navigator.serviceWorker?.controller?.postMessage({ type: 'forget-token' });
+  await supabase.auth.signOut();
+}
+
+export function driveUrl(id: string, type: string, size?: number) {
+  const q = new URLSearchParams({ type, ...(size ? { size: String(size) } : {}) });
+  return `/drive/${id}?${q}`;
+}
