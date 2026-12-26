@@ -30,7 +30,7 @@ React front end on static hosting, Supabase for sign-in and data, no server of y
 To repackage an MKV that already has H.264 video, without re-encoding the picture:
 
 ```sh
-ffmpeg -i in.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -b:a 192k -movflags +faststart out.mp4
+ffmpeg -i in.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -ac 2 -b:a 192k -movflags +faststart out.mp4
 ```
 
 ### Authentication design
@@ -86,7 +86,7 @@ You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accoun
 1. Create a project at <https://supabase.com>.
 2. **Authentication → Sign In / Providers**: enable **Google** with the client ID and secret
    from step 1.5. **Disable the Email provider.**
-3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`.
+3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, then `supabase/migrations/20261226000000_tmdb_metadata.sql`.
 4. In the SQL editor, add up to 3 people (lowercase Google addresses):
 
    ```sql
@@ -109,6 +109,7 @@ You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accoun
    | `GOOGLE_SERVICE_ACCOUNT` | the whole contents of the JSON key file |
    | `ALLOWED_ORIGIN` | your site URL(s), comma separated, no trailing slash |
    | `DRIVE_FOLDER_ID` | optional: the last part of the folder's URL. Needed only if several folders are named `media`. |
+   | `TMDB_TOKEN` | optional: TMDB Read Access Token (or API key) to auto-fetch movie posters and descriptions during sync. |
 
 ### 3. Run locally
 
@@ -139,9 +140,13 @@ On your phone, open the URL and choose **Add to Home Screen**.
 
 - Add videos to `media` (subfolders become rows). The library rescans when opened, at most
   every 10 minutes, or when you tap **Refresh**.
-- Poster: an image with the same name, such as `Arrival (2016).jpg` beside `Arrival (2016).mp4`.
+- Pages & routes: `/` (Home), `/mylist`, `/history`, `/folder/:name`, `/search?q=...`, `/watch/:id` (full-stage player), and `/settings` (click your email row at the bottom of the sidebar).
+- Settings (`/settings`) is the single place for theme (`Light` / `Dark` / `System`), playback defaults (resume, auto-subtitles, skip interval, default speed), Drive sync, and **Sign out**.
+- Player shortcuts: `Space`/`K` (play/pause), `←`/`→` (skip by your configured interval), `M` (mute), `C` (subtitles), `F` (fullscreen), `Esc` (back).
+- Poster: auto-fetched from TMDB when `TMDB_TOKEN` is set (and descriptions too). A sidecar image with the same name, such as `Arrival (2016).jpg` beside `Arrival (2016).mp4`, overrides TMDB.
 - Subtitles: `Arrival (2016).srt` or `Arrival (2016).en.srt`.
 - Your position is saved every 10 seconds and when you pause, seek or leave.
+- Font & weights are configured in one file: `src/typography.ts` (automatically injected into `index.html` and CSS variables).
 
 ## Troubleshooting
 
@@ -157,6 +162,6 @@ On your phone, open the URL and choose **Add to Home Screen**.
 ## Development
 
 ```sh
-npm test        # title parsing, subtitles, resume logic, service worker ranges
+npm test        # title parsing, TMDB matching, subtitles, resume logic, routing, preferences, typography, service worker ranges
 npm run build   # type check and production build
 ```
