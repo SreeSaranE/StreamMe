@@ -7,6 +7,7 @@ import {
   type Movie,
   type Progress,
 } from '../api.ts';
+import { formatEpisodeCode, getUpNext, isEpisode } from '../catalog.ts';
 import {
   formatDuration,
   formatNativeAudioLabel,
@@ -17,6 +18,7 @@ import {
   srtToVtt,
 } from '../playback.ts';
 import type { PlaybackSpeed, Preferences } from '../preferences.ts';
+import { Link, routePath } from '../router.tsx';
 import { Icon } from './Icons.tsx';
 
 interface NativeAudioTrack {
@@ -146,12 +148,17 @@ export default function Player({
     [availableSubtitles, selectedSubId],
   );
 
-  const upNext = useMemo(() => {
-    const others = movies.filter((m) => m.drive_file_id !== movie.drive_file_id);
-    const sameFolder = others.filter((m) => movie.folder && m.folder === movie.folder);
-    const rest = others.filter((m) => !movie.folder || m.folder !== movie.folder);
-    return [...sameFolder, ...rest].slice(0, 6);
-  }, [movies, movie]);
+  const upNext = useMemo(() => getUpNext(movie, movies), [movies, movie]);
+  const episodeCode = isEpisode(movie) ? formatEpisodeCode(movie.season, movie.episode) : '';
+  const collectionCount = useMemo(() => {
+    if (isEpisode(movie) || !movie.collection_name?.trim()) return 0;
+    const key = movie.collection_name.trim().toLowerCase();
+    return movies.filter((m) => !isEpisode(m) && m.collection_name?.trim().toLowerCase() === key).length;
+  }, [movie, movies]);
+  const stageTitle =
+    isEpisode(movie) && movie.series_name
+      ? [movie.series_name, episodeCode, movie.episode_title].filter(Boolean).join(' · ')
+      : movie.title;
 
   const menuOpen = speedMenuOpen || tracksMenuOpen;
 
@@ -529,7 +536,9 @@ export default function Player({
 
   const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
-  const metaLine = [movie.year, formatDuration(duration)].filter(Boolean).join(' · ');
+  const metaLine = isEpisode(movie)
+    ? [episodeCode, formatDuration(duration)].filter(Boolean).join(' · ')
+    : [movie.year, formatDuration(duration)].filter(Boolean).join(' · ');
   const stageClass = [
     'video-stage',
     !playing ? 'is-paused' : '',
@@ -557,7 +566,7 @@ export default function Player({
           >
             <Icon name="back" size={18} />
           </button>
-          <span className="stage-title">{movie.title}</span>
+          <span className="stage-title">{stageTitle}</span>
         </div>
 
         <video
@@ -935,9 +944,27 @@ export default function Player({
 
         <div className="below-head">
           <div className="below-info">
+            {isEpisode(movie) && movie.series_name && (
+              <Link
+                className="below-parent"
+                to={routePath({ name: 'series', series: movie.series_name })}
+              >
+                {movie.series_name}
+              </Link>
+            )}
+            {!isEpisode(movie) && movie.collection_name && collectionCount >= 2 && (
+              <Link
+                className="below-parent"
+                to={routePath({ name: 'collection', collection: movie.collection_name })}
+              >
+                {movie.collection_name}
+              </Link>
+            )}
             <h1>{movie.title}</h1>
             {metaLine && <div className="below-meta">{metaLine}</div>}
-            {movie.overview && <p className="below-desc">{movie.overview}</p>}
+            {(movie.overview || movie.series_overview) && (
+              <p className="below-desc">{movie.overview || movie.series_overview}</p>
+            )}
           </div>
           <div className="below-actions">
             <button
@@ -976,7 +1003,11 @@ export default function Player({
                     </div>
                     <div className="un-meta">
                       <strong>{next.title}</strong>
-                      {next.year && <span>{next.year}</span>}
+                      <span>
+                        {isEpisode(next)
+                          ? [next.series_name, formatEpisodeCode(next.season, next.episode)].filter(Boolean).join(' · ')
+                          : next.year ?? ''}
+                      </span>
                     </div>
                   </button>
                 );

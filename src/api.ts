@@ -35,6 +35,14 @@ export interface Movie {
   subtitle_file_id: string | null;
   subtitles?: SubtitleTrack[] | null;
   audio_tracks?: AudioTrackOption[] | null;
+  kind?: 'movie' | 'episode' | null;
+  collection_name?: string | null;
+  series_name?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  episode_title?: string | null;
+  series_poster_url?: string | null;
+  series_overview?: string | null;
   added_at: string;
   synced_at: string;
 }
@@ -129,5 +137,5 @@ export function posterSrc(movie: Movie): string | null {
   if (movie.poster_file_id && movie.poster_mime_type) {
     return driveUrl(movie.poster_file_id, movie.poster_mime_type);
   }
-  return movie.poster_url || null;
+  return movie.poster_url || movie.series_poster_url || null;
 }

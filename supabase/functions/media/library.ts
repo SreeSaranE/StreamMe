@@ -28,6 +28,8 @@ const AUDIO_EXT = /\.(m4a|aac|mp3|ogg|opus)$/i;
 const IMAGE_EXT = /\.(jpe?g|png|webp)$/i;
 const SUB_EXT = /\.(srt|vtt)$/i;
 const NOISE = /\b(2160p|1080p|720p|480p|4k|bluray|blu-ray|web-?dl|webrip|hdrip|brrip|x26[45]|h\.?26[45]|hevc|hdr)\b.*$/i;
+const SERIES_FOLDER_RE = /^(series|web\s*series|tv|tv\s*shows|shows)$/i;
+const SEASON_FOLDER_RE = /^(?:season|s)\s*(\d+)$/i;
 
 const LANG_MAP: Record<string, { lang: string; label: string }> = {
   en: { lang: 'en', label: 'English' },
@@ -198,8 +200,85 @@ export function parseTitle(name: string): { title: string; year: number | null }
   return { title: s || name, year };
 }
 
+export interface ParsedEpisode {
+  series_name: string;
+  year: number | null;
+  season: number;
+  episode: number | null;
+  episode_title: string | null;
+  title: string;
+}
+
+function cleanEpisodeTitle(raw: string): string | null {
+  const cleaned = raw
+    .replace(/[._]+/g, ' ')
+    .replace(NOISE, '')
+    .replace(/^[\s\-:]+/, '')
+    .replace(/[\s\-([]+$/, '')
+    .trim();
+  return cleaned || null;
+}
+
+export function parseEpisode(
+  name: string,
+  folder: string,
+  subpath: string[] = [],
+): ParsedEpisode | null {
+  const stem = name.replace(/\.[^.]+$/, '');
+  const sxe = /\bS(\d{1,2})\s*E(\d{1,3})\b/i.exec(stem) ?? /\b(\d{1,2})x(\d{1,3})\b/i.exec(stem);
+  const seasonSeg = subpath.find((seg) => SEASON_FOLDER_RE.test(seg.trim()));
+  const seasonFromPath = seasonSeg ? Number(SEASON_FOLDER_RE.exec(seasonSeg.trim())![1]) : null;
+  const isSeriesFolder = SERIES_FOLDER_RE.test(folder.trim()) && subpath.length >= 1;
+
+  if (!sxe && !seasonFromPath && !isSeriesFolder) return null;
+
+  let series_name = '';
+  let year: number | null = null;
+  if (subpath.length >= 1 && !SEASON_FOLDER_RE.test(subpath[0].trim())) {
+    const parsedFolder = parseTitle(subpath[0]);
+    series_name = parsedFolder.title;
+    year = parsedFolder.year;
+  } else if (sxe && sxe.index > 0) {
+    const before = stem.slice(0, sxe.index).replace(/[\s._\-([\]()]+$/, '');
+    const parsedBefore = parseTitle(before);
+    series_name = parsedBefore.title;
+    year = parsedBefore.year;
+  }
+  if (!series_name) {
+    series_name = folder.trim() || 'Series';
+  }
+
+  let season = seasonFromPath ?? 1;
+  let episode: number | null = null;
+  let episode_title: string | null = null;
+
+  if (sxe) {
+    season = Number(sxe[1]);
+    episode = Number(sxe[2]);
+    episode_title = cleanEpisodeTitle(stem.slice(sxe.index + sxe[0].length));
+  } else {
+    const epMatch = /\b(?:episode|ep|e)\s*0*(\d{1,3})\b/i.exec(stem);
+    const leadMatch = /^0*(\d{1,3})(?:\s*[-._\s]+(.*))?$/.exec(stem.trim());
+    if (epMatch) {
+      episode = Number(epMatch[1]);
+      episode_title = cleanEpisodeTitle(stem.slice(epMatch.index + epMatch[0].length));
+    } else if (leadMatch) {
+      episode = Number(leadMatch[1]);
+      episode_title = leadMatch[2] ? cleanEpisodeTitle(leadMatch[2]) : null;
+    } else {
+      episode_title = cleanEpisodeTitle(stem);
+    }
+  }
+
+  const title =
+    episode_title ||
+    (episode != null ? `Episode ${episode}` : parseTitle(name).title);
+
+  return { series_name, year, season, episode, episode_title, title };
+}
+
 // Sidecar files sit next to the movie: Movie.mp4, Movie.jpg, Movie.en.srt, Movie.hi.m4a
-export function toMovies(files: DriveFile[], folder: string) {
+export function toMovies(files: DriveFile[], folder: string, subpath: string[] = []) {
   return files.filter(isVideo).filter((f) => Number(f.size) > 0).map((video) => {
     const stem = base(video.name);
     const stemLen = video.name.replace(/\.[^.]+$/, '').length;
@@ -227,11 +306,11 @@ export function toMovies(files: DriveFile[], folder: string) {
       }));
     const audio_tracks = dedupeLabels(sortTracks(rawAudio));
 
+    const ep = parseEpisode(video.name, folder, subpath);
     const ms = Number(video.videoMediaMetadata?.durationMillis);
-    return {
+    const baseRow = {
       drive_file_id: video.id,
       name: video.name,
-      ...parseTitle(video.name),
       folder,
       mime_type: video.mimeType.startsWith('video/') ? video.mimeType : 'video/mp4',
       size: Number(video.size),
@@ -243,13 +322,40 @@ export function toMovies(files: DriveFile[], folder: string) {
       audio_tracks,
       modified_time: video.modifiedTime ?? null,
     };
+
+    if (ep) {
+      return {
+        ...baseRow,
+        title: ep.title,
+        year: ep.year,
+        kind: 'episode' as const,
+        collection_name: null,
+        series_name: ep.series_name,
+        season: ep.season,
+        episode: ep.episode,
+        episode_title: ep.episode_title,
+      };
+    }
+
+    return {
+      ...baseRow,
+      ...parseTitle(video.name),
+      kind: 'movie' as const,
+      collection_name: subpath.length > 0 ? subpath[0] : null,
+      series_name: null,
+      season: null,
+      episode: null,
+      episode_title: null,
+    };
   });
 }
 
 export interface TmdbMovieResult {
   id: number;
   title?: string;
+  name?: string;
   release_date?: string;
+  first_air_date?: string;
   poster_path?: string | null;
   overview?: string | null;
 }
@@ -260,12 +366,14 @@ export function buildTmdbRequest(
   title: string,
   year: number | null,
   token: string,
+  kind: 'movie' | 'tv' = 'movie',
 ): { url: string; headers: Record<string, string> } {
+  const yearParam = kind === 'tv' ? 'first_air_date_year' : 'year';
   const params = new URLSearchParams({
     query: title,
     include_adult: 'false',
     language: 'en-US',
-    ...(year ? { year: String(year) } : {}),
+    ...(year ? { [yearParam]: String(year) } : {}),
   });
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (token.includes('.')) {
@@ -274,7 +382,7 @@ export function buildTmdbRequest(
     params.set('api_key', token);
   }
   return {
-    url: `https://api.themoviedb.org/3/search/movie?${params}`,
+    url: `https://api.themoviedb.org/3/search/${kind}?${params}`,
     headers,
   };
 }
@@ -286,7 +394,7 @@ export function pickTmdbMatch(
   if (!results.length) return { poster_url: null, overview: null };
 
   const releaseYear = (r: TmdbMovieResult) => {
-    const m = /^(\d{4})/.exec(r.release_date ?? '');
+    const m = /^(\d{4})/.exec(r.release_date ?? r.first_air_date ?? '');
     return m ? Number(m[1]) : null;
   };
   const withPoster = results.filter((r) => Boolean(r.poster_path));

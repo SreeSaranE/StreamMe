@@ -1,0 +1,197 @@
+import { useEffect, useMemo, useState } from 'react';
+import { posterSrc, type Movie, type Progress } from '../api.ts';
+import {
+  formatEpisodeCode,
+  getNextSeriesEpisode,
+  isEpisode,
+  sortEpisodes,
+} from '../catalog.ts';
+import { Icon } from '../components/Icons.tsx';
+import { formatDuration } from '../playback.ts';
+import { Link, routePath } from '../router.tsx';
+
+interface SeriesPageProps {
+  series: string;
+  movies: Movie[];
+  progress: Record<string, Progress>;
+  favorites: Set<string>;
+  error: string;
+  onFavorite: (movie: Movie) => void;
+}
+
+export default function SeriesPage({
+  series,
+  movies,
+  progress,
+  favorites,
+  error,
+  onFavorite,
+}: SeriesPageProps) {
+  const key = series.trim().toLowerCase();
+  const episodes = useMemo(
+    () =>
+      sortEpisodes(
+        movies.filter((m) => isEpisode(m) && m.series_name?.trim().toLowerCase() === key),
+      ),
+    [movies, key],
+  );
+
+  const seasons = useMemo(
+    () => [...new Set(episodes.map((e) => e.season ?? 1))].sort((a, b) => a - b),
+    [episodes],
+  );
+
+  const nextEpisode = useMemo(
+    () => getNextSeriesEpisode(episodes, progress),
+    [episodes, progress],
+  );
+
+  const [activeSeason, setActiveSeason] = useState<number>(() => nextEpisode?.season ?? seasons[0] ?? 1);
+
+  useEffect(() => {
+    if (seasons.length && !seasons.includes(activeSeason)) {
+      setActiveSeason(nextEpisode?.season ?? seasons[0]);
+    }
+  }, [seasons, activeSeason, nextEpisode]);
+
+  useEffect(() => {
+    setActiveSeason(nextEpisode?.season ?? seasons[0] ?? 1);
+    // Reset selected season only when switching to a different series.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+
+  if (!episodes.length) {
+    return (
+      <div className="page">
+        {error && (
+          <div className="banner-error" role="alert">
+            {error}
+          </div>
+        )}
+        <h1 className="page-title">{series}</h1>
+        <div className="empty-state">
+          <h2>Series not found</h2>
+          <p>No episodes are currently available for this show.</p>
+          <Link to="/" className="btn">
+            Back to Home
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const title = episodes[0].series_name?.trim() || series;
+  const posterMovie = episodes.find((e) => posterSrc(e)) ?? episodes[0];
+  const poster = posterSrc(posterMovie);
+  const overview = episodes.find((e) => e.series_overview?.trim())?.series_overview ?? null;
+  const metaParts = [
+    seasons.length > 1 ? `${seasons.length} seasons` : '1 season',
+    `${episodes.length} episode${episodes.length === 1 ? '' : 's'}`,
+  ];
+  const seasonEpisodes = episodes.filter((e) => (e.season ?? 1) === activeSeason);
+  const nextProgress = nextEpisode ? progress[nextEpisode.drive_file_id] : undefined;
+  const ctaLabel = nextEpisode
+    ? `${nextProgress && !nextProgress.completed ? 'Continue' : 'Play'} ${formatEpisodeCode(nextEpisode.season, nextEpisode.episode) || nextEpisode.title}`
+    : 'Play';
+
+  return (
+    <div className="page">
+      {error && (
+        <div className="banner-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="series-head">
+        <div className="series-poster">
+          {poster ? (
+            <img alt="" referrerPolicy="no-referrer" src={poster} />
+          ) : (
+            <div className="poster-placeholder" aria-hidden="true">
+              <span className="poster-ph-title">{title}</span>
+            </div>
+          )}
+        </div>
+        <div className="series-info">
+          <h1 className="page-title">{title}</h1>
+          <div className="collection-meta">{metaParts.join(' · ')}</div>
+          {overview && <p className="series-overview">{overview}</p>}
+          {nextEpisode && (
+            <div className="series-actions">
+              <Link
+                className="btn btn-pri"
+                to={routePath({ name: 'watch', id: nextEpisode.drive_file_id })}
+              >
+                {ctaLabel}
+              </Link>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {seasons.length > 1 && (
+        <div className="season-bar">
+          <div className="seg-inline" role="tablist" aria-label="Seasons">
+            {seasons.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="tab"
+                aria-selected={activeSeason === s}
+                className={activeSeason === s ? 'active' : ''}
+                onClick={() => setActiveSeason(s)}
+              >
+                Season {s}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="episode-list">
+        {seasonEpisodes.map((ep) => {
+          const p = progress[ep.drive_file_id];
+          const pct =
+            p && p.duration_seconds > 0
+              ? Math.min(100, Math.round((p.position_seconds / p.duration_seconds) * 100))
+              : 0;
+          const liked = favorites.has(ep.drive_file_id);
+          const epCode =
+            ep.episode != null ? `E${String(ep.episode).padStart(2, '0')}` : formatEpisodeCode(ep.season, ep.episode);
+          const dur = formatDuration(ep.duration_seconds);
+          const status = p?.completed ? 'Watched' : p ? `${pct}%` : '';
+          const meta = [dur, status].filter(Boolean).join(' · ');
+
+          return (
+            <div key={ep.drive_file_id} className="ep-row">
+              <Link
+                className="ep-link"
+                to={routePath({ name: 'watch', id: ep.drive_file_id })}
+              >
+                <span className="ep-num">{epCode || '—'}</span>
+                <div className="ep-body">
+                  <div className="ep-title">{ep.title}</div>
+                  {meta && <div className="ep-meta">{meta}</div>}
+                  {p && (
+                    <div className="ep-progress">
+                      <span style={{ width: `${p.completed ? 100 : pct}%` }} />
+                    </div>
+                  )}
+                </div>
+              </Link>
+              <button
+                className={liked ? 'ico-btn ep-fav liked' : 'ico-btn ep-fav'}
+                type="button"
+                aria-pressed={liked}
+                aria-label={liked ? `Remove ${ep.title} from My List` : `Add ${ep.title} to My List`}
+                onClick={() => onFavorite(ep)}
+              >
+                <Icon name={liked ? 'heartFill' : 'heart'} size={15} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

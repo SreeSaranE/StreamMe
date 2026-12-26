@@ -3,6 +3,7 @@ import {
   buildTmdbRequest,
   chunkRows,
   fetchAllRows,
+  parseEpisode,
   parseTitle,
   parseTrackMeta,
   pickTmdbMatch,
@@ -69,6 +70,52 @@ describe('toMovies', () => {
     expect(parseTrackMeta('', 'Subtitles')).toEqual({ lang: 'und', label: 'Subtitles' });
     expect(parseTrackMeta('eng.forced', 'Subtitles')).toEqual({ lang: 'en', label: 'English (Forced)' });
     expect(parseTrackMeta('commentary', 'Alternate Audio')).toEqual({ lang: 'und', label: 'Commentary' });
+  });
+
+  it('parses collection subfolders and web series episodes', () => {
+    const file = (id: string, name: string, mimeType = 'video/mp4', size = '100') => ({ id, name, mimeType, size });
+
+    const collection = toMovies(
+      [file('m1', 'HTTYD (2010).mp4')],
+      'Movies',
+      ['How to Train Your Dragon'],
+    );
+    expect(collection[0]).toMatchObject({
+      kind: 'movie',
+      folder: 'Movies',
+      collection_name: 'How to Train Your Dragon',
+      series_name: null,
+      title: 'HTTYD',
+      year: 2010,
+    });
+
+    const ep = toMovies(
+      [file('e1', 'Dark.S02E03.Ghosts.1080p.WEB-DL.mp4')],
+      'Series',
+      ['Dark (2017)', 'Season 2'],
+    );
+    expect(ep[0]).toMatchObject({
+      kind: 'episode',
+      folder: 'Series',
+      collection_name: null,
+      series_name: 'Dark',
+      season: 2,
+      episode: 3,
+      episode_title: 'Ghosts',
+      title: 'Ghosts',
+      year: 2017,
+    });
+
+    expect(parseEpisode('01 - Pilot.mp4', 'Series', ['Breaking Bad', 'Season 1'])).toEqual({
+      series_name: 'Breaking Bad',
+      year: null,
+      season: 1,
+      episode: 1,
+      episode_title: 'Pilot',
+      title: 'Pilot',
+    });
+
+    expect(parseEpisode('Arrival (2016).mp4', 'Movies', [])).toBeNull();
   });
 });
 
@@ -137,6 +184,25 @@ describe('tmdb helpers', () => {
     expect(v3.headers.Authorization).toBeUndefined();
     expect(v3.url).toContain('api_key=abc123key');
     expect(v3.url).not.toContain('year=');
+
+    const tv = buildTmdbRequest('Dark', 2017, 'header.payload.signature', 'tv');
+    expect(tv.url).toContain('/3/search/tv?');
+    expect(tv.url).toContain('query=Dark');
+    expect(tv.url).toContain('first_air_date_year=2017');
+  });
+
+  it('matches TV results using first_air_date', () => {
+    const match = pickTmdbMatch(
+      [
+        { id: 1, name: 'Dark', first_air_date: '2010-01-01', poster_path: '/wrong.jpg', overview: 'Wrong' },
+        { id: 2, name: 'Dark', first_air_date: '2017-12-01', poster_path: '/dark.jpg', overview: 'Windens.' },
+      ],
+      2017,
+    );
+    expect(match).toEqual({
+      poster_url: `${TMDB_IMAGE_BASE}/dark.jpg`,
+      overview: 'Windens.',
+    });
   });
 
   it('picks best TMDB match with poster and year preference', () => {

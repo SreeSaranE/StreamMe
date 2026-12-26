@@ -12,12 +12,14 @@ import {
   type Progress,
 } from './api.ts';
 import Layout from './components/Layout.tsx';
+import CollectionPage from './pages/CollectionPage.tsx';
 import FolderPage from './pages/FolderPage.tsx';
 import HistoryPage from './pages/HistoryPage.tsx';
 import HomePage from './pages/HomePage.tsx';
 import MyListPage from './pages/MyListPage.tsx';
 import NotFoundPage from './pages/NotFoundPage.tsx';
 import SearchPage from './pages/SearchPage.tsx';
+import SeriesPage from './pages/SeriesPage.tsx';
 import SettingsPage from './pages/SettingsPage.tsx';
 import WatchPage from './pages/WatchPage.tsx';
 import {
@@ -139,6 +141,12 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
       case 'folder':
         document.title = `${route.folder} — StreamMe`;
         break;
+      case 'collection':
+        document.title = `${route.collection} — StreamMe`;
+        break;
+      case 'series':
+        document.title = `${route.series} — StreamMe`;
+        break;
       case 'search':
         document.title = 'Search — StreamMe';
         break;
@@ -147,7 +155,11 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
         break;
       case 'watch': {
         const movie = movies.find((m) => m.drive_file_id === route.id);
-        document.title = movie ? `${movie.title} — StreamMe` : 'StreamMe';
+        document.title = movie
+          ? movie.kind === 'episode' && movie.series_name
+            ? `${movie.series_name} — ${movie.title} — StreamMe`
+            : `${movie.title} — StreamMe`
+          : 'StreamMe';
         break;
       }
       case 'not-found':
@@ -396,6 +408,30 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
       page = (
         <FolderPage
           folder={route.folder}
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          error={error}
+          onFavorite={toggleFavorite}
+        />
+      );
+      break;
+    case 'collection':
+      page = (
+        <CollectionPage
+          collection={route.collection}
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          error={error}
+          onFavorite={toggleFavorite}
+        />
+      );
+      break;
+    case 'series':
+      page = (
+        <SeriesPage
+          series={route.series}
           movies={movies}
           progress={progress}
           favorites={favorites}

@@ -89,19 +89,20 @@ async function fetchTmdb(
   title: string,
   year: number | null,
   token: string,
+  kind: 'movie' | 'tv' = 'movie',
 ): Promise<{ poster_url: string | null; overview: string | null } | null> {
   const query = async (y: number | null): Promise<TmdbMovieResult[] | null> => {
     try {
-      const { url, headers } = buildTmdbRequest(title, y, token);
+      const { url, headers } = buildTmdbRequest(title, y, token, kind);
       const res = await fetch(url, { headers });
       if (!res.ok) {
-        console.error(`TMDB search failed (${res.status}) for "${title}":`, await res.text());
+        console.error(`TMDB ${kind} search failed (${res.status}) for "${title}":`, await res.text());
         return null;
       }
       const body = await res.json();
       return Array.isArray(body.results) ? body.results : [];
     } catch (err) {
-      console.error(`TMDB search error for "${title}":`, err);
+      console.error(`TMDB ${kind} search error for "${title}":`, err);
       return null;
     }
   };
@@ -129,16 +130,21 @@ async function sync() {
   }
 
   const rows: ReturnType<typeof toMovies> = [];
-  const queue = [{ id: root, path: '' }];
+  const queue: Array<{ id: string; folder: string; subpath: string[] }> = [
+    { id: root, folder: '', subpath: [] },
+  ];
   const seen = new Set<string>();
   while (queue.length) {
-    const { id, path } = queue.shift()!;
+    const { id, folder, subpath } = queue.shift()!;
     if (seen.has(id)) continue;
     seen.add(id);
     const children = await list(`'${id}' in parents and trashed = false`, accessToken);
-    rows.push(...toMovies(children, path));
+    rows.push(...toMovies(children, folder, subpath));
     for (const c of children) {
-      if (c.mimeType === FOLDER) queue.push({ id: c.id, path: path ? `${path} / ${c.name}` : c.name });
+      if (c.mimeType === FOLDER) {
+        if (!folder) queue.push({ id: c.id, folder: c.name, subpath: [] });
+        else queue.push({ id: c.id, folder, subpath: [...subpath, c.name] });
+      }
     }
   }
 
@@ -149,47 +155,114 @@ async function sync() {
     const prevRows = await fetchAllRows<{
       drive_file_id: string;
       name: string;
+      kind: 'movie' | 'episode';
+      series_name: string | null;
       poster_url: string | null;
       overview: string | null;
+      series_poster_url: string | null;
+      series_overview: string | null;
       tmdb_checked: boolean;
     }>((from, to) =>
       db
         .from('movies')
-        .select('drive_file_id, name, poster_url, overview, tmdb_checked')
+        .select('drive_file_id, name, kind, series_name, poster_url, overview, series_poster_url, series_overview, tmdb_checked')
         .order('drive_file_id')
         .range(from, to),
     );
 
     const existing = new Map(prevRows.map((r) => [r.drive_file_id, r]));
+    const existingSeries = new Map<
+      string,
+      { series_poster_url: string | null; series_overview: string | null }
+    >();
+    for (const prev of prevRows) {
+      if (prev.kind === 'episode' && prev.series_name && prev.tmdb_checked) {
+        const key = prev.series_name.trim().toLowerCase();
+        if (!existingSeries.has(key)) {
+          existingSeries.set(key, {
+            series_poster_url: prev.series_poster_url ?? prev.poster_url ?? null,
+            series_overview: prev.series_overview ?? null,
+          });
+        }
+      }
+    }
+
     const tmdbToken = (env('TMDB_TOKEN') || env('TMDB_API_KEY')).trim();
 
     const enriched = rows.map((r) => {
       const prev = existing.get(r.drive_file_id);
+      const cachedSeries =
+        r.kind === 'episode' && r.series_name
+          ? existingSeries.get(r.series_name.trim().toLowerCase())
+          : undefined;
       return {
         ...r,
-        poster_url: prev?.poster_url ?? null,
+        poster_url: prev?.poster_url ?? cachedSeries?.series_poster_url ?? null,
         overview: prev?.overview ?? null,
-        tmdb_checked: Boolean(prev?.tmdb_checked),
+        series_poster_url: prev?.series_poster_url ?? cachedSeries?.series_poster_url ?? null,
+        series_overview: prev?.series_overview ?? cachedSeries?.series_overview ?? null,
+        tmdb_checked: Boolean(prev?.tmdb_checked || cachedSeries),
         available: true,
         synced_at: syncedAt,
       };
     });
 
     if (tmdbToken) {
-      const pending = enriched.filter((r) => {
-        const prev = existing.get(r.drive_file_id);
-        return !prev || !prev.tmdb_checked || prev.name !== r.name;
-      }).slice(0, MAX_TMDB_PER_SYNC);
+      const pendingMovies = enriched
+        .filter((r) => {
+          if (r.kind !== 'movie') return false;
+          const prev = existing.get(r.drive_file_id);
+          return !prev || !prev.tmdb_checked || prev.name !== r.name || prev.kind !== r.kind;
+        })
+        .slice(0, MAX_TMDB_PER_SYNC);
 
-      for (let i = 0; i < pending.length; i += TMDB_BATCH_SIZE) {
-        const batch = pending.slice(i, i + TMDB_BATCH_SIZE);
+      for (let i = 0; i < pendingMovies.length; i += TMDB_BATCH_SIZE) {
+        const batch = pendingMovies.slice(i, i + TMDB_BATCH_SIZE);
         await Promise.all(
           batch.map(async (row) => {
-            const match = await fetchTmdb(row.title, row.year, tmdbToken);
+            const match = await fetchTmdb(row.title, row.year, tmdbToken, 'movie');
             if (!match) return;
             row.poster_url = match.poster_url;
             row.overview = match.overview;
             row.tmdb_checked = true;
+          }),
+        );
+      }
+
+      const pendingSeriesMap = new Map<
+        string,
+        { title: string; year: number | null; rows: typeof enriched }
+      >();
+      for (const row of enriched) {
+        if (row.kind !== 'episode' || !row.series_name) continue;
+        const key = row.series_name.trim().toLowerCase();
+        const prev = existing.get(row.drive_file_id);
+        const alreadyChecked = existingSeries.has(key) || Boolean(prev?.tmdb_checked && prev.series_name?.trim().toLowerCase() === key);
+        if (alreadyChecked) continue;
+        const group = pendingSeriesMap.get(key) ?? {
+          title: row.series_name.trim(),
+          year: row.year,
+          rows: [],
+        };
+        group.rows.push(row);
+        pendingSeriesMap.set(key, group);
+      }
+
+      const remainingBudget = Math.max(0, MAX_TMDB_PER_SYNC - pendingMovies.length);
+      const pendingSeries = [...pendingSeriesMap.values()].slice(0, remainingBudget);
+
+      for (let i = 0; i < pendingSeries.length; i += TMDB_BATCH_SIZE) {
+        const batch = pendingSeries.slice(i, i + TMDB_BATCH_SIZE);
+        await Promise.all(
+          batch.map(async (group) => {
+            const match = await fetchTmdb(group.title, group.year, tmdbToken, 'tv');
+            if (!match) return;
+            for (const row of group.rows) {
+              row.series_poster_url = match.poster_url;
+              row.series_overview = match.overview;
+              row.poster_url = match.poster_url;
+              row.tmdb_checked = true;
+            }
           }),
         );
       }

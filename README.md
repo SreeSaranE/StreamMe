@@ -93,7 +93,7 @@ You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accoun
 1. Create a project at <https://supabase.com>.
 2. **Authentication → Sign In / Providers**: enable **Google** with the client ID and secret
    from step 1.5. **Disable the Email provider.**
-3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, `supabase/migrations/20261226000000_tmdb_metadata.sql`, `supabase/migrations/20261226000001_user_limit_5.sql`, then `supabase/migrations/20261226000002_multi_tracks.sql`.
+3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, `supabase/migrations/20261226000000_tmdb_metadata.sql`, `supabase/migrations/20261226000001_user_limit_5.sql`, `supabase/migrations/20261226000002_multi_tracks.sql`, then `supabase/migrations/20261226000003_franchises_and_series.sql`.
 4. In the SQL editor, add up to 5 people (lowercase Google addresses):
 
    ```sql
@@ -159,8 +159,10 @@ On your phone, open the URL and choose **Add to Home Screen**.
 
 ## Using it
 
-- Add videos to `media` (subfolders become rows). The library rescans when opened based on your auto-sync setting (`10m` / `30m` / `Off`, default `10m`), or when you tap **Refresh**.
-- Pages & routes: `/` (Home), `/mylist`, `/history`, `/folder/:name`, `/search?q=...`, `/watch/:id` (full-stage player), and `/settings` (click your email row at the bottom of the sidebar).
+- Add videos to `media` (top-level subfolders become sidebar links and Home rows). The library rescans when opened based on your auto-sync setting (`10m` / `30m` / `Off`, default `10m`), or when you tap **Refresh**.
+- Franchises (collections): group 2+ sequels inside a subfolder, e.g. `media/Movies/How to Train Your Dragon/HTTYD (2010).mp4` → collapses into one collection card sorted by year (single-movie subfolders stay standalone).
+- Web series: put episodes inside `media/Series/<Show Name>/Season 1/<Show> S01E01.mp4` (works with or without a `Season` subfolder if filenames use `S01E01`/`1x01`). TMDB fetches show poster & overview once per series.
+- Pages & routes: `/` (Home), `/mylist`, `/history`, `/folder/:name`, `/collection/:name`, `/series/:name`, `/search?q=...`, `/watch/:id` (full-stage player), and `/settings` (click your email row at the bottom of the sidebar).
 - Settings (`/settings`) is the single place for theme (`Light` / `Dark` / `System`), playback defaults (resume, auto-play next, auto-subtitles, subtitle size, skip interval, default speed), Drive sync (manual and auto-sync interval), and **Sign out**.
 - Player shortcuts: `Space`/`K` (play/pause), `←`/`→` (skip by your configured interval), `M` (mute), `C` (subtitles), `F` (fullscreen), `Esc` (back).
 - Poster: auto-fetched from TMDB when `TMDB_TOKEN` is set (and descriptions too). A sidecar image with the same name, such as `Arrival (2016).jpg` beside `Arrival (2016).mp4`, overrides TMDB.

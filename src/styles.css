@@ -392,6 +392,120 @@ svg.ico {
   font-weight: var(--fw-semibold);
   letter-spacing: -0.02em;
 }
+.collection-meta {
+  margin: -14px 0 22px;
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+
+/* Series detail page */
+.series-head {
+  display: flex;
+  gap: 24px;
+  align-items: flex-start;
+  margin-bottom: 28px;
+}
+.series-poster {
+  flex: 0 0 160px;
+  aspect-ratio: 2 / 3;
+  border-radius: var(--r);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+.series-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.series-info {
+  flex: 1;
+  min-width: 0;
+}
+.series-info .page-title { margin-bottom: 6px; }
+.series-info .collection-meta { margin: 0 0 12px; }
+.series-overview {
+  margin: 0 0 18px;
+  max-width: 66ch;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.series-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+
+.season-bar {
+  margin-bottom: 18px;
+  overflow-x: auto;
+}
+.episode-list {
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  overflow: hidden;
+}
+.ep-row {
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid var(--border);
+  padding-right: 12px;
+}
+.ep-row:last-child { border-bottom: 0; }
+.ep-row:hover { background: var(--hover); }
+.ep-link {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+}
+.ep-num {
+  flex: 0 0 38px;
+  font-size: 0.78rem;
+  font-weight: var(--fw-semibold);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.ep-body {
+  flex: 1;
+  min-width: 0;
+}
+.ep-title {
+  font-size: 0.9rem;
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ep-meta {
+  margin-top: 2px;
+  font-size: 0.78rem;
+  color: var(--muted);
+}
+.ep-progress {
+  margin-top: 7px;
+  height: 2px;
+  width: 100%;
+  max-width: 240px;
+  background: var(--border);
+  overflow: hidden;
+}
+.ep-progress > span {
+  display: block;
+  height: 100%;
+  background: var(--text);
+}
+.ep-fav.liked { color: var(--text); }
+
+.below-parent {
+  display: inline-block;
+  margin-bottom: 4px;
+  font-size: 0.78rem;
+  font-weight: var(--fw-medium);
+  color: var(--muted);
+}
+.below-parent:hover { color: var(--text); }
 
 .banner-error {
   margin-bottom: 20px;
@@ -483,6 +597,20 @@ svg.ico {
   background: rgba(255, 255, 255, 0.24);
 }
 .card-progress > span { display: block; height: 100%; background: #ffffff; }
+
+.card-badge {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: var(--fw-semibold);
+  letter-spacing: 0.02em;
+  pointer-events: none;
+}
 
 .card-info { padding-top: 8px; min-width: 0; }
 .card-title {
@@ -1004,4 +1132,6 @@ svg.ico {
 @media (max-width: 560px) {
   .vol-slider,
   .time-display { display: none; }
+  .series-head { flex-direction: column; gap: 16px; }
+  .series-poster { width: 128px; flex: 0 0 auto; }
 }

@@ -22,6 +22,14 @@ describe('parseRoute', () => {
       name: 'folder',
       folder: 'Action / 2024',
     });
+    expect(parseRoute('/collection/How%20to%20Train%20Your%20Dragon')).toEqual({
+      name: 'collection',
+      collection: 'How to Train Your Dragon',
+    });
+    expect(parseRoute('/series/Dark')).toEqual({
+      name: 'series',
+      series: 'Dark',
+    });
     expect(parseRoute('/watch/abc123')).toEqual({ name: 'watch', id: 'abc123' });
   });
 
@@ -42,6 +50,8 @@ describe('routePath', () => {
       { name: 'history' as const },
       { name: 'settings' as const },
       { name: 'folder' as const, folder: 'Action / 2024' },
+      { name: 'collection' as const, collection: 'How to Train Your Dragon' },
+      { name: 'series' as const, series: 'Dark' },
       { name: 'watch' as const, id: 'file_123' },
       { name: 'search' as const, query: 'the sixth sense' },
       { name: 'search' as const, query: '' },
@@ -59,6 +69,8 @@ describe('routePath', () => {
     expect(routePath({ name: 'settings' })).toBe('/settings');
     expect(routePath({ name: 'search', query: '' })).toBe('/search');
     expect(routePath({ name: 'folder', folder: 'Action / 2024' })).toBe('/folder/Action%20%2F%202024');
+    expect(routePath({ name: 'collection', collection: 'How to Train Your Dragon' })).toBe('/collection/How%20to%20Train%20Your%20Dragon');
+    expect(routePath({ name: 'series', series: 'Dark' })).toBe('/series/Dark');
     expect(routePath({ name: 'watch', id: 'abc123' })).toBe('/watch/abc123');
   });
 });
