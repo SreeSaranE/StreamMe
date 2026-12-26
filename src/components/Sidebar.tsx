@@ -38,9 +38,9 @@ export default function Sidebar({
         aria-label="Primary navigation"
       >
         <div className="sb-head">
-          <Link className="brand" to="/" title="My Media" onClick={onCloseMobile}>
-            <span className="brand-full">MY MEDIA</span>
-            <span className="brand-short">M</span>
+          <Link className="brand" to="/" title="StreamMe" onClick={onCloseMobile}>
+            <span className="brand-full">StreamMe</span>
+            <span className="brand-short">S</span>
           </Link>
           <button
             className="sb-collapse-btn"

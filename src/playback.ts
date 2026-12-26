@@ -1,3 +1,100 @@
+import type { SubtitleTrack } from './api.ts';
+
+const NATIVE_LANG_NAMES: Record<string, string> = {
+  en: 'English',
+  eng: 'English',
+  hi: 'Hindi',
+  hin: 'Hindi',
+  ta: 'Tamil',
+  tam: 'Tamil',
+  te: 'Telugu',
+  tel: 'Telugu',
+  ml: 'Malayalam',
+  mal: 'Malayalam',
+  kn: 'Kannada',
+  kan: 'Kannada',
+  bn: 'Bengali',
+  ben: 'Bengali',
+  mr: 'Marathi',
+  mar: 'Marathi',
+  pa: 'Punjabi',
+  pan: 'Punjabi',
+  ur: 'Urdu',
+  urd: 'Urdu',
+  es: 'Spanish',
+  spa: 'Spanish',
+  fr: 'French',
+  fra: 'French',
+  fre: 'French',
+  de: 'German',
+  deu: 'German',
+  ger: 'German',
+  it: 'Italian',
+  ita: 'Italian',
+  pt: 'Portuguese',
+  por: 'Portuguese',
+  ja: 'Japanese',
+  jpn: 'Japanese',
+  ko: 'Korean',
+  kor: 'Korean',
+  zh: 'Chinese',
+  zho: 'Chinese',
+  chi: 'Chinese',
+  ru: 'Russian',
+  rus: 'Russian',
+  ar: 'Arabic',
+  ara: 'Arabic',
+  tr: 'Turkish',
+  tur: 'Turkish',
+  th: 'Thai',
+  tha: 'Thai',
+  vi: 'Vietnamese',
+  vie: 'Vietnamese',
+  id: 'Indonesian',
+  ind: 'Indonesian',
+  nl: 'Dutch',
+  nld: 'Dutch',
+  dut: 'Dutch',
+  pl: 'Polish',
+  pol: 'Polish',
+  sv: 'Swedish',
+  swe: 'Swedish',
+  no: 'Norwegian',
+  nor: 'Norwegian',
+  da: 'Danish',
+  dan: 'Danish',
+  fi: 'Finnish',
+  fin: 'Finnish',
+};
+
+export function resolveSubtitles(movie: {
+  subtitle_file_id: string | null;
+  subtitles?: SubtitleTrack[] | null;
+}): SubtitleTrack[] {
+  if (Array.isArray(movie.subtitles) && movie.subtitles.length > 0) {
+    return movie.subtitles;
+  }
+  if (movie.subtitle_file_id) {
+    return [{ id: movie.subtitle_file_id, lang: 'en', label: 'Subtitles' }];
+  }
+  return [];
+}
+
+export function formatNativeAudioLabel(
+  label: string | undefined,
+  language: string | undefined,
+  index: number,
+): string {
+  const trimmedLabel = label?.trim();
+  if (trimmedLabel) return trimmedLabel;
+  const code = language?.trim().toLowerCase().split(/[-_]/)[0];
+  if (code) {
+    if (NATIVE_LANG_NAMES[code]) return NATIVE_LANG_NAMES[code];
+    if (code !== 'und') return code.toUpperCase();
+  }
+  return `Track ${index + 1}`;
+}
+
 export function srtToVtt(text: string): string {
   const body = text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
   if (body.startsWith('WEBVTT')) return body;

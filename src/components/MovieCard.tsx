@@ -1,13 +1,28 @@
 import { useEffect, useState } from 'react';
 import { posterSrc, type Movie, type Progress } from '../api.ts';
+import {
+  formatEpisodeCode,
+  formatYearRange,
+  isEpisode,
+  type BrowseItem,
+  type CollectionItem,
+  type SeriesItem,
+} from '../catalog.ts';
 import { formatDuration } from '../playback.ts';
 import { Link, routePath } from '../router.tsx';
 import { Icon } from './Icons.tsx';
 
-const formatMeta = (m: Movie) =>
-  [m.year, formatDuration(m.duration_seconds)].filter(Boolean).join(' · ');
+const formatMeta = (m: Movie) => {
+  if (isEpisode(m)) {
+    const code = formatEpisodeCode(m.season, m.episode);
+    return [code, m.episode_title || formatDuration(m.duration_seconds)]
+      .filter(Boolean)
+      .join(' · ');
+  }
+  return [m.year, formatDuration(m.duration_seconds)].filter(Boolean).join(' · ');
+};
 
-function Poster({ movie }: { movie: Movie }) {
+function Poster({ movie, fallbackTitle }: { movie: Movie; fallbackTitle?: string }) {
   const src = posterSrc(movie);
   const [failed, setFailed] = useState(false);
 
@@ -29,7 +44,7 @@ function Poster({ movie }: { movie: Movie }) {
   }
   return (
     <div className="poster-placeholder" aria-hidden="true">
-      <span className="poster-ph-title">{movie.title}</span>
+      <span className="poster-ph-title">{fallbackTitle ?? movie.title}</span>
     </div>
   );
 }
@@ -41,11 +56,12 @@ interface MovieCardProps {
   onFavorite: (movie: Movie) => void;
 }
 
-export function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps) {
+function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps) {
   const pct =
     progress && progress.duration_seconds > 0
       ? Math.min(100, Math.round((progress.position_seconds / progress.duration_seconds) * 100))
       : 0;
+  const displayTitle = isEpisode(movie) ? movie.series_name || movie.title : movie.title;
   const meta = formatMeta(movie);
 
   return (
@@ -54,9 +70,9 @@ export function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps
         <Link
           className="card-btn"
           to={routePath({ name: 'watch', id: movie.drive_file_id })}
-          aria-label={`Play ${movie.title}`}
+          aria-label={`Play ${displayTitle}`}
         >
-          <Poster movie={movie} />
+          <Poster movie={movie} fallbackTitle={displayTitle} />
           {progress && (
             <div className="card-progress">
               <span style={{ width: `${pct}%` }} />
@@ -67,17 +83,97 @@ export function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps
           className={liked ? 'card-fav liked' : 'card-fav'}
           type="button"
           aria-pressed={liked}
-          aria-label={liked ? `Remove ${movie.title} from My List` : `Add ${movie.title} to My List`}
+          aria-label={liked ? `Remove ${displayTitle} from My List` : `Add ${displayTitle} to My List`}
           onClick={() => onFavorite(movie)}
         >
           <Icon name={liked ? 'heartFill' : 'heart'} size={14} />
         </button>
       </div>
       <div className="card-info">
-        <div className="card-title">{movie.title}</div>
+        <div className="card-title">{displayTitle}</div>
         {meta && <div className="card-meta">{meta}</div>}
       </div>
     </article>
+  );
+}
+
+function CollectionCard({ item }: { item: CollectionItem }) {
+  const count = item.movies.length;
+  const countLabel = `${count} movie${count === 1 ? '' : 's'}`;
+  const span = formatYearRange(item.movies);
+  const meta = span ? `${span} · ${countLabel}` : countLabel;
+
+  return (
+    <article className="card">
+      <div className="card-media">
+        <Link
+          className="card-btn"
+          to={routePath({ name: 'collection', collection: item.name })}
+          aria-label={`Open ${item.name} collection`}
+        >
+          <Poster movie={item.posterMovie} fallbackTitle={item.name} />
+          <span className="card-badge">{countLabel}</span>
+        </Link>
+      </div>
+      <div className="card-info">
+        <div className="card-title">{item.name}</div>
+        <div className="card-meta">{meta}</div>
+      </div>
+    </article>
+  );
+}
+
+function SeriesCard({ item }: { item: SeriesItem }) {
+  const sCount = item.seasons.length;
+  const eCount = item.episodes.length;
+  const epLabel = `${eCount} ep`;
+  const badge = sCount > 1 ? `${sCount} seasons` : epLabel;
+  const meta =
+    sCount > 1
+      ? `${sCount} seasons · ${eCount} episodes`
+      : `${eCount} episode${eCount === 1 ? '' : 's'}`;
+
+  return (
+    <article className="card">
+      <div className="card-media">
+        <Link
+          className="card-btn"
+          to={routePath({ name: 'series', series: item.name })}
+          aria-label={`Open ${item.name} series`}
+        >
+          <Poster movie={item.posterMovie} fallbackTitle={item.name} />
+          <span className="card-badge">{badge}</span>
+        </Link>
+      </div>
+      <div className="card-info">
+        <div className="card-title">{item.name}</div>
+        <div className="card-meta">{meta}</div>
+      </div>
+    </article>
+  );
+}
+
+function renderBrowseItem(
+  item: BrowseItem,
+  progress: Record<string, Progress>,
+  favorites: Set<string>,
+  onFavorite: (movie: Movie) => void,
+) {
+  if (item.kind === 'collection') {
+    return <CollectionCard key={`collection:${item.name}`} item={item} />;
+  }
+  if (item.kind === 'series') {
+    return <SeriesCard key={`series:${item.name}`} item={item} />;
+  }
+  const m = item.movie;
+  return (
+    <MovieCard
+      key={m.drive_file_id}
+      movie={m}
+      progress={progress[m.drive_file_id]}
+      liked={favorites.has(m.drive_file_id)}
+      onFavorite={onFavorite}
+    />
   );
 }
 
@@ -128,6 +224,41 @@ export function MovieGrid({ list, progress, favorites, onFavorite }: MovieGridPr
           onFavorite={onFavorite}
         />
       ))}
+    </div>
+  );
+}
+
+interface BrowseRowProps {
+  title: string;
+  items: BrowseItem[];
+  progress: Record<string, Progress>;
+  favorites: Set<string>;
+  onFavorite: (movie: Movie) => void;
+}
+
+export function BrowseRow({ title, items, progress, favorites, onFavorite }: BrowseRowProps) {
+  if (!items.length) return null;
+  return (
+    <section className="row-sec">
+      <h2>{title}</h2>
+      <div className="row-track">
+        {items.map((item) => renderBrowseItem(item, progress, favorites, onFavorite))}
+      </div>
+    </section>
+  );
+}
+
+interface BrowseGridProps {
+  items: BrowseItem[];
+  progress: Record<string, Progress>;
+  favorites: Set<string>;
+  onFavorite: (movie: Movie) => void;
+}
+
+export function BrowseGrid({ items, progress, favorites, onFavorite }: BrowseGridProps) {
+  return (
+    <div className="grid">
+      {items.map((item) => renderBrowseItem(item, progress, favorites, onFavorite))}
     </div>
   );
 }

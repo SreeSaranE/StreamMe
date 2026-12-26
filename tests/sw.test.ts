@@ -58,4 +58,12 @@ describe('service worker streaming', () => {
     expect((await request(movie, 'bytes=0-1')).status).toBe(206);
     expect(upstream).toHaveBeenCalledTimes(2);
   });
+  it('streams sidecar audio files with range support', async () => {
+    const audio = `/drive/aud1?type=audio%2Fmp4&size=${SIZE}`;
+    const res = await request(audio, 'bytes=0-1023');
+    expect(res.status).toBe(206);
+    expect(res.headers.get('content-type')).toBe('audio/mp4');
+    expect(res.headers.get('content-range')).toBe(`bytes 0-1023/${SIZE}`);
+    expect(upstream.mock.calls[0][1].headers).toEqual({ Authorization: 'Bearer tok', Range: 'bytes=0-1023' });
+  });
 });

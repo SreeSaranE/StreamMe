@@ -1,5 +1,6 @@
 import type { Movie, Progress } from '../api.ts';
-import { MovieGrid } from '../components/MovieCard.tsx';
+import { groupBrowseItems } from '../catalog.ts';
+import { BrowseGrid } from '../components/MovieCard.tsx';
 import { Link } from '../router.tsx';
 
 interface SearchPageProps {
@@ -26,9 +27,13 @@ export default function SearchPage({
         (m) =>
           m.title.toLowerCase().includes(q) ||
           m.folder.toLowerCase().includes(q) ||
+          (m.collection_name?.toLowerCase().includes(q) ?? false) ||
+          (m.series_name?.toLowerCase().includes(q) ?? false) ||
+          (m.episode_title?.toLowerCase().includes(q) ?? false) ||
           (m.year != null && String(m.year).includes(q)),
       )
     : [];
+  const items = groupBrowseItems(list);
 
   return (
     <div className="page">
@@ -41,14 +46,14 @@ export default function SearchPage({
       {!trimmed ? (
         <div className="empty-state">
           <h2>Search your library</h2>
-          <p>Type a movie title, folder, or year above.</p>
+          <p>Type a movie title, series, collection, folder, or year above.</p>
           <Link to="/" className="btn">
             Back to Home
           </Link>
         </div>
-      ) : list.length ? (
-        <MovieGrid
-          list={list}
+      ) : items.length ? (
+        <BrowseGrid
+          items={items}
           progress={progress}
           favorites={favorites}
           onFavorite={onFavorite}

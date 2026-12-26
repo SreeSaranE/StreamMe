@@ -5,6 +5,8 @@ export type Route =
   | { name: 'mylist' }
   | { name: 'history' }
   | { name: 'folder'; folder: string }
+  | { name: 'collection'; collection: string }
+  | { name: 'series'; series: string }
   | { name: 'search'; query: string }
   | { name: 'watch'; id: string }
   | { name: 'settings' }
@@ -44,6 +46,20 @@ export function parseRoute(pathname: string, search = ''): Route {
     return folder ? { name: 'folder', folder } : { name: 'not-found', path: pathname };
   }
 
+  if (normalized.startsWith('/collection/')) {
+    const raw = normalized.slice('/collection/'.length);
+    if (raw.includes('/')) return { name: 'not-found', path: pathname };
+    const collection = safeDecode(raw);
+    return collection ? { name: 'collection', collection } : { name: 'not-found', path: pathname };
+  }
+
+  if (normalized.startsWith('/series/')) {
+    const raw = normalized.slice('/series/'.length);
+    if (raw.includes('/')) return { name: 'not-found', path: pathname };
+    const series = safeDecode(raw);
+    return series ? { name: 'series', series } : { name: 'not-found', path: pathname };
+  }
+
   if (normalized.startsWith('/watch/')) {
     const raw = normalized.slice('/watch/'.length);
     if (raw.includes('/')) return { name: 'not-found', path: pathname };
@@ -66,6 +82,10 @@ export function routePath(route: NavigableRoute): string {
       return '/settings';
     case 'folder':
       return `/folder/${encodeURIComponent(route.folder)}`;
+    case 'collection':
+      return `/collection/${encodeURIComponent(route.collection)}`;
+    case 'series':
+      return `/series/${encodeURIComponent(route.series)}`;
     case 'watch':
       return `/watch/${encodeURIComponent(route.id)}`;
     case 'search': {

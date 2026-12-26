@@ -1,0 +1,233 @@
+import type { Movie, Progress } from './api.ts';
+
+export interface CollectionItem {
+  kind: 'collection';
+  name: string;
+  folder: string;
+  movies: Movie[];
+  posterMovie: Movie;
+}
+
+export interface SeriesItem {
+  kind: 'series';
+  name: string;
+  folder: string;
+  episodes: Movie[];
+  seasons: number[];
+  posterMovie: Movie;
+  overview: string | null;
+}
+
+export type BrowseItem =
+  | { kind: 'movie'; movie: Movie }
+  | CollectionItem
+  | SeriesItem;
+
+export const isEpisode = (m: Movie): boolean => m.kind === 'episode';
+
+export function formatEpisodeCode(season?: number | null, episode?: number | null): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  if (season != null && episode != null) return `S${pad(season)}E${pad(episode)}`;
+  if (season != null) return `S${pad(season)}`;
+  if (episode != null) return `E${pad(episode)}`;
+  return '';
+}
+
+export function formatYearRange(movies: Movie[]): string {
+  const years = movies
+    .map((m) => m.year)
+    .filter((y): y is number => typeof y === 'number' && Number.isFinite(y));
+  if (!years.length) return '';
+  const min = Math.min(...years);
+  const max = Math.max(...years);
+  return min === max ? String(min) : `${min}–${max}`;
+}
+
+export function sortMoviesChronologically(movies: Movie[]): Movie[] {
+  return [...movies].sort((a, b) => {
+    const ya = a.year ?? Number.POSITIVE_INFINITY;
+    const yb = b.year ?? Number.POSITIVE_INFINITY;
+    if (ya !== yb) return ya - yb;
+    return a.title.localeCompare(b.title);
+  });
+}
+
+export function sortEpisodes(episodes: Movie[]): Movie[] {
+  return [...episodes].sort((a, b) => {
+    const sa = a.season ?? 1;
+    const sb = b.season ?? 1;
+    if (sa !== sb) return sa - sb;
+    const ea = a.episode ?? Number.POSITIVE_INFINITY;
+    const eb = b.episode ?? Number.POSITIVE_INFINITY;
+    if (ea !== eb) return ea - eb;
+    return a.title.localeCompare(b.title);
+  });
+}
+
+function hasPoster(m: Movie): boolean {
+  return Boolean((m.poster_file_id && m.poster_mime_type) || m.poster_url || m.series_poster_url);
+}
+
+export function groupBrowseItems(movies: Movie[]): BrowseItem[] {
+  const seriesBuckets = new Map<string, { name: string; folder: string; list: Movie[] }>();
+  const collectionBuckets = new Map<string, { name: string; folder: string; list: Movie[] }>();
+  const standalone: Movie[] = [];
+
+  for (const m of movies) {
+    if (isEpisode(m) && m.series_name?.trim()) {
+      const name = m.series_name.trim();
+      const key = name.toLowerCase();
+      const bucket = seriesBuckets.get(key) ?? { name, folder: m.folder, list: [] };
+      bucket.list.push(m);
+      seriesBuckets.set(key, bucket);
+    } else if (!isEpisode(m) && m.collection_name?.trim()) {
+      const name = m.collection_name.trim();
+      const key = name.toLowerCase();
+      const bucket = collectionBuckets.get(key) ?? { name, folder: m.folder, list: [] };
+      bucket.list.push(m);
+      collectionBuckets.set(key, bucket);
+    } else {
+      standalone.push(m);
+    }
+  }
+
+  const items: BrowseItem[] = [];
+
+  for (const bucket of seriesBuckets.values()) {
+    const episodes = sortEpisodes(bucket.list);
+    const seasons = [...new Set(episodes.map((e) => e.season ?? 1))].sort((a, b) => a - b);
+    const posterMovie = episodes.find(hasPoster) ?? episodes[0];
+    const overview = episodes.find((e) => e.series_overview?.trim())?.series_overview ?? null;
+    items.push({
+      kind: 'series',
+      name: bucket.name,
+      folder: bucket.folder,
+      episodes,
+      seasons,
+      posterMovie,
+      overview,
+    });
+  }
+
+  for (const bucket of collectionBuckets.values()) {
+    // Only collapse into a collection card when 2+ movies share the subfolder.
+    if (bucket.list.length >= 2) {
+      const ordered = sortMoviesChronologically(bucket.list);
+      const posterMovie = ordered.find(hasPoster) ?? ordered[0];
+      items.push({
+        kind: 'collection',
+        name: bucket.name,
+        folder: bucket.folder,
+        movies: ordered,
+        posterMovie,
+      });
+    } else {
+      standalone.push(...bucket.list);
+    }
+  }
+
+  for (const movie of standalone) {
+    items.push({ kind: 'movie', movie });
+  }
+
+  return items.sort((a, b) => {
+    const la = a.kind === 'movie' ? a.movie.title : a.name;
+    const lb = b.kind === 'movie' ? b.movie.title : b.name;
+    return la.localeCompare(lb);
+  });
+}
+
+export function getContinueWatching(
+  movies: Movie[],
+  progress: Record<string, Progress>,
+): Movie[] {
+  const result: Movie[] = [];
+  const seriesLatest = new Map<string, Movie>();
+
+  for (const m of movies) {
+    const p = progress[m.drive_file_id];
+    if (!p || p.completed) continue;
+    if (isEpisode(m) && m.series_name?.trim()) {
+      const key = m.series_name.trim().toLowerCase();
+      const prev = seriesLatest.get(key);
+      if (!prev || p.updated_at.localeCompare(progress[prev.drive_file_id]?.updated_at ?? '') > 0) {
+        seriesLatest.set(key, m);
+      }
+    } else {
+      result.push(m);
+    }
+  }
+
+  result.push(...seriesLatest.values());
+  return result.sort((a, b) =>
+    (progress[b.drive_file_id]?.updated_at ?? '').localeCompare(
+      progress[a.drive_file_id]?.updated_at ?? '',
+    ),
+  );
+}
+
+export function getUpNext(current: Movie, allMovies: Movie[]): Movie[] {
+  if (isEpisode(current) && current.series_name?.trim()) {
+    const key = current.series_name.trim().toLowerCase();
+    const ordered = sortEpisodes(
+      allMovies.filter((m) => isEpisode(m) && m.series_name?.trim().toLowerCase() === key),
+    );
+    const idx = ordered.findIndex((m) => m.drive_file_id === current.drive_file_id);
+    if (idx >= 0) return ordered.slice(idx + 1, idx + 7);
+    return ordered.filter((m) => m.drive_file_id !== current.drive_file_id).slice(0, 6);
+  }
+
+  const others = allMovies.filter((m) => m.drive_file_id !== current.drive_file_id);
+
+  if (current.collection_name?.trim()) {
+    const key = current.collection_name.trim().toLowerCase();
+    const collection = sortMoviesChronologically(
+      allMovies.filter((m) => !isEpisode(m) && m.collection_name?.trim().toLowerCase() === key),
+    );
+    const idx = collection.findIndex((m) => m.drive_file_id === current.drive_file_id);
+    const after = idx >= 0 ? collection.slice(idx + 1) : [];
+    const seen = new Set([current.drive_file_id, ...after.map((m) => m.drive_file_id)]);
+    const sameFolder = others.filter((m) => !seen.has(m.drive_file_id) && current.folder && m.folder === current.folder);
+    return [...after, ...sameFolder].slice(0, 6);
+  }
+
+  const sameFolder = others.filter((m) => !isEpisode(m) && current.folder && m.folder === current.folder);
+  const rest = others.filter((m) => !isEpisode(m) && (!current.folder || m.folder !== current.folder));
+  return [...sameFolder, ...rest].slice(0, 6);
+}
+
+export function getNextSeriesEpisode(
+  episodes: Movie[],
+  progress: Record<string, Progress>,
+): Movie | undefined {
+  const ordered = sortEpisodes(episodes);
+  if (!ordered.length) return undefined;
+
+  const inProgress = ordered
+    .filter((ep) => {
+      const p = progress[ep.drive_file_id];
+      return p && !p.completed;
+    })
+    .sort((a, b) =>
+      (progress[b.drive_file_id]?.updated_at ?? '').localeCompare(
+        progress[a.drive_file_id]?.updated_at ?? '',
+      ),
+    );
+  if (inProgress.length) return inProgress[0];
+
+  const completed = ordered
+    .filter((ep) => progress[ep.drive_file_id]?.completed)
+    .sort((a, b) =>
+      (progress[b.drive_file_id]?.updated_at ?? '').localeCompare(
+        progress[a.drive_file_id]?.updated_at ?? '',
+      ),
+    );
+  if (completed.length) {
+    const lastIdx = ordered.findIndex((ep) => ep.drive_file_id === completed[0].drive_file_id);
+    if (lastIdx >= 0 && lastIdx + 1 < ordered.length) {
+      return ordered[lastIdx + 1];
+    }
+  }
+
+  return ordered[0];
+}

@@ -3,6 +3,8 @@ import type {
   PlaybackSpeed,
   Preferences,
   SkipSeconds,
+  SubtitleSize,
+  SyncIntervalMinutes,
   ThemeMode,
 } from '../preferences.ts';
 
@@ -17,6 +19,12 @@ interface SettingsPageProps {
 }
 
 const THEME_MODES: ThemeMode[] = ['light', 'dark', 'system'];
+const SUBTITLE_SIZES: SubtitleSize[] = ['small', 'medium', 'large'];
+const SYNC_INTERVALS: Array<{ value: SyncIntervalMinutes; label: string }> = [
+  { value: 10, label: '10m' },
+  { value: 30, label: '30m' },
+  { value: 0, label: 'Off' },
+];
 const SKIPS: SkipSeconds[] = [5, 10, 15, 30];
 const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25, 1.5, 2];
 
@@ -84,6 +92,17 @@ export default function SettingsPage({
             />
           </div>
           <div className="s-row">
+            <div className="s-label">Auto-play next</div>
+            <button
+              className="switch"
+              type="button"
+              role="switch"
+              aria-checked={prefs.autoPlayNext}
+              aria-label="Auto-play next"
+              onClick={() => onUpdatePrefs({ autoPlayNext: !prefs.autoPlayNext })}
+            />
+          </div>
+          <div className="s-row">
             <div className="s-label">Auto-enable subtitles</div>
             <button
               className="switch"
@@ -93,6 +112,22 @@ export default function SettingsPage({
               aria-label="Auto-enable subtitles"
               onClick={() => onUpdatePrefs({ autoSubtitles: !prefs.autoSubtitles })}
             />
+          </div>
+          <div className="s-row">
+            <div className="s-label">Subtitle size</div>
+            <div className="seg-inline" role="group" aria-label="Subtitle size">
+              {SUBTITLE_SIZES.map((size) => (
+                <button
+                  key={size}
+                  type="button"
+                  className={prefs.subtitleSize === size ? 'active' : ''}
+                  aria-pressed={prefs.subtitleSize === size}
+                  onClick={() => onUpdatePrefs({ subtitleSize: size })}
+                >
+                  {size[0].toUpperCase() + size.slice(1)}
+                </button>
+              ))}
+            </div>
           </div>
           <div className="s-row">
             <div className="s-label">Skip interval</div>
@@ -143,6 +178,22 @@ export default function SettingsPage({
             <button className="btn btn-pri" type="button" onClick={onSync} disabled={syncing}>
               {syncing ? 'Syncing…' : 'Sync now'}
             </button>
+          </div>
+          <div className="s-row">
+            <div className="s-label">Auto-sync on open</div>
+            <div className="seg-inline" role="group" aria-label="Auto-sync on open">
+              {SYNC_INTERVALS.map((opt) => (
+                <button
+                  key={opt.value}
+                  type="button"
+                  className={prefs.syncIntervalMinutes === opt.value ? 'active' : ''}
+                  aria-pressed={prefs.syncIntervalMinutes === opt.value}
+                  onClick={() => onUpdatePrefs({ syncIntervalMinutes: opt.value })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       </section>

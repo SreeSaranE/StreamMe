@@ -1,5 +1,6 @@
 import type { Movie, Progress } from '../api.ts';
-import { MovieRow } from '../components/MovieCard.tsx';
+import { getContinueWatching, groupBrowseItems } from '../catalog.ts';
+import { BrowseRow, MovieRow } from '../components/MovieCard.tsx';
 
 interface HomePageProps {
   movies: Movie[];
@@ -41,17 +42,10 @@ export default function HomePage({
     );
   }
 
-  const byRecent = (a: Movie, b: Movie) =>
-    (progress[b.drive_file_id]?.updated_at ?? '').localeCompare(
-      progress[a.drive_file_id]?.updated_at ?? '',
-    );
-
-  const continuing = movies
-    .filter((m) => progress[m.drive_file_id] && !progress[m.drive_file_id].completed)
-    .sort(byRecent);
+  const continuing = getContinueWatching(movies, progress);
   const myList = movies.filter((m) => favorites.has(m.drive_file_id));
   const folders = [...new Set(movies.map((m) => m.folder).filter(Boolean))].sort();
-  const rootMovies = movies.filter((m) => !m.folder);
+  const rootItems = groupBrowseItems(movies.filter((m) => !m.folder));
 
   return (
     <div className="page">
@@ -71,18 +65,18 @@ export default function HomePage({
         onFavorite={onFavorite}
       />
       {folders.map((folder) => (
-        <MovieRow
+        <BrowseRow
           key={folder}
           title={folder}
-          list={movies.filter((m) => m.folder === folder)}
+          items={groupBrowseItems(movies.filter((m) => m.folder === folder))}
           progress={progress}
           favorites={favorites}
           onFavorite={onFavorite}
         />
       ))}
-      <MovieRow
+      <BrowseRow
         title="Library"
-        list={rootMovies}
+        items={rootItems}
         progress={progress}
         favorites={favorites}
         onFavorite={onFavorite}

@@ -5,6 +5,20 @@ export const supabase = createClient(
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
 );
 
+export interface SubtitleTrack {
+  id: string;
+  lang: string;
+  label: string;
+}
+
+export interface AudioTrackOption {
+  id: string;
+  lang: string;
+  label: string;
+  mime_type: string;
+  size: number;
+}
+
 export interface Movie {
   drive_file_id: string;
   name: string;
@@ -19,6 +33,16 @@ export interface Movie {
   poster_url: string | null;
   overview: string | null;
   subtitle_file_id: string | null;
+  subtitles?: SubtitleTrack[] | null;
+  audio_tracks?: AudioTrackOption[] | null;
+  kind?: 'movie' | 'episode' | null;
+  collection_name?: string | null;
+  series_name?: string | null;
+  season?: number | null;
+  episode?: number | null;
+  episode_title?: string | null;
+  series_poster_url?: string | null;
+  series_overview?: string | null;
   added_at: string;
   synced_at: string;
 }
@@ -47,6 +71,24 @@ async function media<T>(action: 'token' | 'sync'): Promise<T> {
   }
   if (error) throw error;
   return data as T;
+}
+
+const PAGE_SIZE = 1000;
+
+export async function fetchAllRows<T>(
+  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  pageSize = PAGE_SIZE,
+): Promise<T[]> {
+  if (pageSize <= 0) throw new RangeError('pageSize must be positive');
+  const rows: T[] = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await fetchPage(from, from + pageSize - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows;
 }
 
 export const syncLibrary = () => media<{ count: number }>('sync');
@@ -95,5 +137,5 @@ export function posterSrc(movie: Movie): string | null {
   if (movie.poster_file_id && movie.poster_mime_type) {
     return driveUrl(movie.poster_file_id, movie.poster_mime_type);
   }
-  return movie.poster_url || null;
+  return movie.poster_url || movie.series_poster_url || null;
 }

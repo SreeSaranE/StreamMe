@@ -1,5 +1,6 @@
 import type { Movie, Progress } from '../api.ts';
-import { MovieGrid } from '../components/MovieCard.tsx';
+import { groupBrowseItems } from '../catalog.ts';
+import { BrowseGrid } from '../components/MovieCard.tsx';
 import { Link } from '../router.tsx';
 
 interface FolderPageProps {
@@ -19,7 +20,7 @@ export default function FolderPage({
   error,
   onFavorite,
 }: FolderPageProps) {
-  const list = movies.filter((m) => m.folder === folder);
+  const items = groupBrowseItems(movies.filter((m) => m.folder === folder));
 
   return (
     <div className="page">
@@ -29,9 +30,9 @@ export default function FolderPage({
         </div>
       )}
       <h1 className="page-title">{folder}</h1>
-      {list.length ? (
-        <MovieGrid
-          list={list}
+      {items.length ? (
+        <BrowseGrid
+          items={items}
           progress={progress}
           favorites={favorites}
           onFavorite={onFavorite}

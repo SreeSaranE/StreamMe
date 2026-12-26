@@ -1,12 +1,56 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
-import { driveUrl, posterSrc, supabase, type Movie, type Progress } from '../api.ts';
-import { formatDuration, formatTime, isFinished, resumeAt, srtToVtt } from '../playback.ts';
+import {
+  driveUrl,
+  posterSrc,
+  supabase,
+  type AudioTrackOption,
+  type Movie,
+  type Progress,
+} from '../api.ts';
+import { formatEpisodeCode, getUpNext, isEpisode } from '../catalog.ts';
+import {
+  formatDuration,
+  formatNativeAudioLabel,
+  formatTime,
+  isFinished,
+  resolveSubtitles,
+  resumeAt,
+  srtToVtt,
+} from '../playback.ts';
 import type { PlaybackSpeed, Preferences } from '../preferences.ts';
+import { Link, routePath } from '../router.tsx';
 import { Icon } from './Icons.tsx';
+
+interface NativeAudioTrack {
+  id: string;
+  kind: string;
+  label: string;
+  language: string;
+  enabled: boolean;
+}
+
+interface NativeAudioTrackList {
+  readonly length: number;
+  readonly [index: number]: NativeAudioTrack;
+  addEventListener?: (type: string, listener: EventListenerOrEventListenerObject) => void;
+  removeEventListener?: (type: string, listener: EventListenerOrEventListenerObject) => void;
+}
 
 interface WebkitVideoElement extends HTMLVideoElement {
   webkitEnterFullscreen?: () => void;
+  readonly audioTracks?: NativeAudioTrackList;
 }
+
+interface NativeAudioOption {
+  index: number;
+  label: string;
+  enabled: boolean;
+}
+
+type AudioChoice =
+  | { key: 'default'; label: string; kind: 'default' }
+  | { key: string; label: string; kind: 'native'; nativeIndex: number }
+  | { key: string; label: string; kind: 'sidecar'; track: AudioTrackOption };
 
 interface PlayerProps {
   movie: Movie;
@@ -37,13 +81,23 @@ export default function Player({
 }: PlayerProps) {
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<WebkitVideoElement>(null);
+  const audioRef = useRef<HTMLAudioElement>(null);
   // Stays false until metadata/resume seek completes so 0:00 never overwrites saved progress.
   const readyRef = useRef(false);
   const lastSaveRef = useRef(0);
+  const lastSubIdRef = useRef<string | null>(null);
   const hideTimerRef = useRef<number | undefined>(undefined);
 
-  const [subtitles, setSubtitles] = useState('');
-  const [ccOn, setCcOn] = useState(Boolean(movie.subtitle_file_id && prefs.autoSubtitles));
+  const availableSubtitles = useMemo(() => resolveSubtitles(movie), [movie]);
+  const sidecarAudioTracks = useMemo(() => movie.audio_tracks ?? [], [movie.audio_tracks]);
+
+  const [subtitleUrl, setSubtitleUrl] = useState('');
+  const [selectedSubId, setSelectedSubId] = useState<string | null>(() =>
+    prefs.autoSubtitles && availableSubtitles[0] ? availableSubtitles[0].id : null,
+  );
+  const [nativeAudioTracks, setNativeAudioTracks] = useState<NativeAudioOption[]>([]);
+  const [selectedAudioKey, setSelectedAudioKey] = useState<string>('default');
+  const [tracksMenuOpen, setTracksMenuOpen] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [buffering, setBuffering] = useState(true);
   const [currentTime, setCurrentTime] = useState(0);
@@ -58,19 +112,82 @@ export default function Player({
   const [hoverTip, setHoverTip] = useState<{ pct: number; time: number } | null>(null);
   const [error, setError] = useState('');
 
-  const upNext = useMemo(() => {
-    const others = movies.filter((m) => m.drive_file_id !== movie.drive_file_id);
-    const sameFolder = others.filter((m) => movie.folder && m.folder === movie.folder);
-    const rest = others.filter((m) => !movie.folder || m.folder !== movie.folder);
-    return [...sameFolder, ...rest].slice(0, 6);
-  }, [movies, movie]);
+  const audioChoices = useMemo<AudioChoice[]>(() => {
+    const choices: AudioChoice[] = [];
+    if (nativeAudioTracks.length > 1) {
+      for (const t of nativeAudioTracks) {
+        choices.push({
+          key: `native:${t.index}`,
+          label: t.label,
+          kind: 'native',
+          nativeIndex: t.index,
+        });
+      }
+    } else if (sidecarAudioTracks.length > 0) {
+      choices.push({ key: 'default', label: 'Default', kind: 'default' });
+    }
+    for (const track of sidecarAudioTracks) {
+      choices.push({
+        key: `sidecar:${track.id}`,
+        label: track.label,
+        kind: 'sidecar',
+        track,
+      });
+    }
+    return choices;
+  }, [nativeAudioTracks, sidecarAudioTracks]);
+
+  const activeSidecarAudio = useMemo(() => {
+    if (!selectedAudioKey.startsWith('sidecar:')) return null;
+    const id = selectedAudioKey.slice('sidecar:'.length);
+    return sidecarAudioTracks.find((t) => t.id === id) ?? null;
+  }, [selectedAudioKey, sidecarAudioTracks]);
+
+  const activeSub = useMemo(
+    () => availableSubtitles.find((s) => s.id === selectedSubId) ?? null,
+    [availableSubtitles, selectedSubId],
+  );
+
+  const upNext = useMemo(() => getUpNext(movie, movies), [movies, movie]);
+  const episodeCode = isEpisode(movie) ? formatEpisodeCode(movie.season, movie.episode) : '';
+  const collectionCount = useMemo(() => {
+    if (isEpisode(movie) || !movie.collection_name?.trim()) return 0;
+    const key = movie.collection_name.trim().toLowerCase();
+    return movies.filter((m) => !isEpisode(m) && m.collection_name?.trim().toLowerCase() === key).length;
+  }, [movie, movies]);
+  const stageTitle =
+    isEpisode(movie) && movie.series_name
+      ? [movie.series_name, episodeCode, movie.episode_title].filter(Boolean).join(' · ')
+      : movie.title;
+
+  const menuOpen = speedMenuOpen || tracksMenuOpen;
+
+  const readNativeAudioTracks = useCallback((video: WebkitVideoElement | null) => {
+    const list = video?.audioTracks;
+    if (!list || list.length === 0) return [];
+    const items: NativeAudioOption[] = [];
+    for (let i = 0; i < list.length; i++) {
+      const t = list[i];
+      items.push({
+        index: i,
+        label: formatNativeAudioLabel(t.label, t.language, i),
+        enabled: Boolean(t.enabled),
+      });
+    }
+    return items;
+  }, []);
 
   useEffect(() => {
     readyRef.current = false;
     lastSaveRef.current = 0;
+    const initialSub = prefs.autoSubtitles && availableSubtitles[0] ? availableSubtitles[0].id : null;
+    lastSubIdRef.current = availableSubtitles[0]?.id ?? null;
     setError('');
-    setSubtitles('');
-    setCcOn(Boolean(movie.subtitle_file_id && prefs.autoSubtitles));
+    setSubtitleUrl('');
+    setSelectedSubId(initialSub);
+    setNativeAudioTracks([]);
+    setSelectedAudioKey('default');
+    setTracksMenuOpen(false);
     setCurrentTime(0);
     setDuration(movie.duration_seconds ?? 0);
     setBufferedEnd(0);
@@ -78,7 +195,13 @@ export default function Player({
     setSpeed(prefs.defaultSpeed);
     setSpeedMenuOpen(false);
     setControlsVisible(true);
-  }, [movie.drive_file_id, movie.duration_seconds, movie.subtitle_file_id, prefs.autoSubtitles, prefs.defaultSpeed]);
+  }, [
+    movie.drive_file_id,
+    movie.duration_seconds,
+    availableSubtitles,
+    prefs.autoSubtitles,
+    prefs.defaultSpeed,
+  ]);
 
   const save = useCallback(
     (forceCompleted?: boolean) => {
@@ -110,55 +233,96 @@ export default function Player({
     window.clearTimeout(hideTimerRef.current);
     setControlsVisible(true);
     const v = videoRef.current;
-    if (v && !v.paused && !speedMenuOpen) {
+    if (v && !v.paused && !menuOpen) {
       hideTimerRef.current = window.setTimeout(() => {
         setControlsVisible(false);
       }, 2400);
     }
-  }, [speedMenuOpen]);
+  }, [menuOpen]);
 
   useEffect(() => {
     scheduleHide();
     return () => window.clearTimeout(hideTimerRef.current);
-  }, [playing, speedMenuOpen, scheduleHide]);
+  }, [playing, menuOpen, scheduleHide]);
 
   useEffect(() => {
     const flush = () => saveRef.current();
-    const element = videoRef.current;
+    const videoEl = videoRef.current;
+    const audioEl = audioRef.current;
     document.addEventListener('visibilitychange', flush);
     window.addEventListener('pagehide', flush);
     return () => {
       document.removeEventListener('visibilitychange', flush);
       window.removeEventListener('pagehide', flush);
-      element?.pause();
+      videoEl?.pause();
+      audioEl?.pause();
     };
   }, [movie.drive_file_id]);
 
+  // Listen for native audioTracks changes (Safari).
   useEffect(() => {
-    if (!movie.subtitle_file_id) return;
+    const v = videoRef.current;
+    const list = v?.audioTracks;
+    if (!list?.addEventListener) return;
+    const syncNative = () => setNativeAudioTracks(readNativeAudioTracks(v));
+    list.addEventListener('change', syncNative);
+    list.addEventListener('addtrack', syncNative);
+    list.addEventListener('removetrack', syncNative);
+    return () => {
+      list.removeEventListener?.('change', syncNative);
+      list.removeEventListener?.('addtrack', syncNative);
+      list.removeEventListener?.('removetrack', syncNative);
+    };
+  }, [movie.drive_file_id, nativeAudioTracks.length, readNativeAudioTracks]);
+
+  // Keep <video> muted while sidecar <audio> drives audio output, and sync volume/speed.
+  useEffect(() => {
+    const v = videoRef.current;
+    if (v) {
+      v.muted = activeSidecarAudio ? true : muted;
+      v.volume = volume;
+      v.playbackRate = speed;
+    }
+    const a = audioRef.current;
+    if (a) {
+      a.muted = muted;
+      a.volume = volume;
+      a.playbackRate = speed;
+    }
+  }, [activeSidecarAudio, muted, volume, speed]);
+
+  // Fetch only the currently selected subtitle track.
+  useEffect(() => {
+    if (!selectedSubId) {
+      setSubtitleUrl('');
+      return;
+    }
     let url = '';
     let cancelled = false;
-    fetch(driveUrl(movie.subtitle_file_id, 'text/plain'))
+    setSubtitleUrl('');
+    fetch(driveUrl(selectedSubId, 'text/plain'))
       .then((r) => (r.ok ? r.text() : Promise.reject()))
       .then((text) => {
         if (cancelled) return;
         url = URL.createObjectURL(new Blob([srtToVtt(text)], { type: 'text/vtt' }));
-        setSubtitles(url);
+        setSubtitleUrl(url);
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setSubtitleUrl('');
+      });
     return () => {
       cancelled = true;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [movie.subtitle_file_id]);
+  }, [selectedSubId]);
 
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !v.textTracks || v.textTracks.length === 0) return;
     for (let i = 0; i < v.textTracks.length; i++) {
-      v.textTracks[i].mode = ccOn ? 'showing' : 'hidden';
+      v.textTracks[i].mode = selectedSubId && subtitleUrl ? 'showing' : 'hidden';
     }
-  }, [ccOn, subtitles]);
+  }, [selectedSubId, subtitleUrl]);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(document.fullscreenElement === stageRef.current);
@@ -166,36 +330,58 @@ export default function Player({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const syncAudioTime = useCallback((time: number, force = false) => {
+    const a = audioRef.current;
+    if (!a || !activeSidecarAudio) return;
+    if (a.readyState < 1) return;
+    if (force || Math.abs(a.currentTime - time) > 0.15) {
+      try {
+        a.currentTime = Math.max(0, Number.isFinite(a.duration) ? Math.min(a.duration, time) : time);
+      } catch {
+        // Ignore seek errors before audio metadata is ready.
+      }
+    }
+  }, [activeSidecarAudio]);
+
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
-    if (v.paused) v.play().catch(() => {});
-    else v.pause();
+    const a = audioRef.current;
+    if (v.paused) {
+      v.play().catch(() => {});
+      if (a && activeSidecarAudio) {
+        syncAudioTime(v.currentTime, true);
+        a.play().catch(() => {});
+      }
+    } else {
+      v.pause();
+      a?.pause();
+    }
     scheduleHide();
-  }, [scheduleHide]);
+  }, [activeSidecarAudio, scheduleHide, syncAudioTime]);
 
   const seekBy = useCallback(
     (delta: number) => {
       const v = videoRef.current;
       if (!v || !Number.isFinite(v.duration)) return;
-      v.currentTime = Math.max(0, Math.min(v.duration, v.currentTime + delta));
-      setCurrentTime(v.currentTime);
+      const next = Math.max(0, Math.min(v.duration, v.currentTime + delta));
+      v.currentTime = next;
+      syncAudioTime(next, true);
+      setCurrentTime(next);
       scheduleHide();
     },
-    [scheduleHide],
+    [scheduleHide, syncAudioTime],
   );
 
   const toggleMute = useCallback(() => {
-    const v = videoRef.current;
-    if (!v) return;
-    const nextMuted = !v.muted;
-    v.muted = nextMuted;
-    setMuted(nextMuted);
-    if (!nextMuted && v.volume === 0) {
-      v.volume = 0.8;
-      setVolume(0.8);
-    }
-  }, []);
+    setMuted((prev) => {
+      const nextMuted = !prev;
+      if (!nextMuted && volume === 0) {
+        setVolume(0.8);
+      }
+      return nextMuted;
+    });
+  }, [volume]);
 
   const toggleFullscreen = useCallback(() => {
     const stage = stageRef.current;
@@ -226,9 +412,39 @@ export default function Player({
   );
 
   const toggleCc = useCallback(() => {
-    if (!movie.subtitle_file_id) return;
-    setCcOn((prev) => !prev);
-  }, [movie.subtitle_file_id]);
+    if (!availableSubtitles.length) return;
+    setSelectedSubId((prev) => {
+      if (prev) {
+        lastSubIdRef.current = prev;
+        return null;
+      }
+      const fallback = lastSubIdRef.current;
+      if (fallback && availableSubtitles.some((s) => s.id === fallback)) return fallback;
+      return availableSubtitles[0].id;
+    });
+  }, [availableSubtitles]);
+
+  const handleSelectAudio = useCallback(
+    (choice: AudioChoice) => {
+      setError('');
+      setSelectedAudioKey(choice.key);
+      const v = videoRef.current;
+      if (choice.kind === 'native' && v?.audioTracks) {
+        for (let i = 0; i < v.audioTracks.length; i++) {
+          v.audioTracks[i].enabled = i === choice.nativeIndex;
+        }
+        setNativeAudioTracks(readNativeAudioTracks(v));
+      }
+      setTracksMenuOpen(false);
+    },
+    [readNativeAudioTracks],
+  );
+
+  const handleSelectSubtitle = useCallback((id: string | null) => {
+    if (id) lastSubIdRef.current = id;
+    setSelectedSubId(id);
+    setTracksMenuOpen(false);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -261,25 +477,34 @@ export default function Player({
   }, [handleClose, togglePlay, seekBy, prefs.skipSeconds, toggleMute, toggleCc, toggleFullscreen]);
 
   useEffect(() => {
-    if (!speedMenuOpen) return;
-    const onClick = () => setSpeedMenuOpen(false);
+    if (!menuOpen) return;
+    const onClick = () => {
+      setSpeedMenuOpen(false);
+      setTracksMenuOpen(false);
+    };
     window.addEventListener('click', onClick);
     return () => window.removeEventListener('click', onClick);
-  }, [speedMenuOpen]);
+  }, [menuOpen]);
 
   function handleSpeedChange(next: PlaybackSpeed) {
     setSpeed(next);
     if (videoRef.current) videoRef.current.playbackRate = next;
+    if (audioRef.current) audioRef.current.playbackRate = next;
     setSpeedMenuOpen(false);
   }
 
   function handleVolumeChange(val: number) {
     const v = videoRef.current;
+    const a = audioRef.current;
     setVolume(val);
     setMuted(val === 0);
     if (v) {
       v.volume = val;
-      v.muted = val === 0;
+      v.muted = activeSidecarAudio ? true : val === 0;
+    }
+    if (a) {
+      a.volume = val;
+      a.muted = val === 0;
     }
   }
 
@@ -302,13 +527,22 @@ export default function Player({
     }
   }
 
+  const showTracksButton = availableSubtitles.length > 0 || audioChoices.length > 1;
+  const singleSubtitleOnly = audioChoices.length <= 1 && availableSubtitles.length === 1;
+  const hasNonDefaultAudio =
+    Boolean(activeSidecarAudio) ||
+    (selectedAudioKey.startsWith('native:') && audioChoices.length > 1 && selectedAudioKey !== audioChoices[0]?.key);
+  const tracksButtonActive = Boolean(selectedSubId) || hasNonDefaultAudio || tracksMenuOpen;
+
   const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
-  const metaLine = [movie.year, formatDuration(duration)].filter(Boolean).join(' · ');
+  const metaLine = isEpisode(movie)
+    ? [episodeCode, formatDuration(duration)].filter(Boolean).join(' · ')
+    : [movie.year, formatDuration(duration)].filter(Boolean).join(' · ');
   const stageClass = [
     'video-stage',
     !playing ? 'is-paused' : '',
-    !controlsVisible && playing && !speedMenuOpen ? 'controls-hidden' : '',
+    !controlsVisible && playing && !menuOpen ? 'controls-hidden' : '',
   ]
     .filter(Boolean)
     .join(' ');
@@ -320,7 +554,7 @@ export default function Player({
         className={stageClass}
         onPointerMove={scheduleHide}
         onPointerLeave={() => {
-          if (playing && !speedMenuOpen) setControlsVisible(false);
+          if (playing && !menuOpen) setControlsVisible(false);
         }}
       >
         <div className="stage-top">
@@ -332,7 +566,7 @@ export default function Player({
           >
             <Icon name="back" size={18} />
           </button>
-          <span className="stage-title">{movie.title}</span>
+          <span className="stage-title">{stageTitle}</span>
         </div>
 
         <video
@@ -346,30 +580,70 @@ export default function Player({
           onClick={togglePlay}
           onDoubleClick={toggleFullscreen}
           onLoadedMetadata={(e) => {
-            const v = e.currentTarget;
-            v.playbackRate = prefs.defaultSpeed;
+            const v = e.currentTarget as WebkitVideoElement;
+            v.playbackRate = speed;
             v.volume = volume;
-            v.muted = muted;
+            v.muted = activeSidecarAudio ? true : muted;
             setDuration(Number.isFinite(v.duration) ? v.duration : movie.duration_seconds ?? 0);
             if (prefs.resumeMode === 'auto') {
               const at = resumeAt(saved?.position_seconds, v.duration);
               if (at) v.currentTime = at;
             }
+            const native = readNativeAudioTracks(v);
+            setNativeAudioTracks(native);
+            if (native.length > 1) {
+              const enabled = native.find((t) => t.enabled) ?? native[0];
+              setSelectedAudioKey(`native:${enabled.index}`);
+            }
             setCurrentTime(v.currentTime);
             readyRef.current = true;
             setBuffering(false);
           }}
-          onPlay={() => setPlaying(true)}
+          onPlay={() => {
+            setPlaying(true);
+            const v = videoRef.current;
+            const a = audioRef.current;
+            if (v && a && activeSidecarAudio) {
+              syncAudioTime(v.currentTime);
+              a.play().catch(() => {});
+            }
+          }}
           onPause={() => {
             setPlaying(false);
+            audioRef.current?.pause();
             save();
           }}
-          onWaiting={() => setBuffering(true)}
-          onPlaying={() => setBuffering(false)}
+          onWaiting={() => {
+            setBuffering(true);
+            audioRef.current?.pause();
+          }}
+          onPlaying={() => {
+            setBuffering(false);
+            const v = videoRef.current;
+            const a = audioRef.current;
+            if (v && a && activeSidecarAudio) {
+              syncAudioTime(v.currentTime);
+              a.play().catch(() => {});
+            }
+          }}
           onCanPlay={() => setBuffering(false)}
+          onSeeking={(e) => {
+            syncAudioTime(e.currentTarget.currentTime, true);
+          }}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
             setCurrentTime(v.currentTime);
+            const a = audioRef.current;
+            if (
+              activeSidecarAudio &&
+              a &&
+              !v.paused &&
+              !a.paused &&
+              a.readyState >= 2 &&
+              Math.abs(a.currentTime - v.currentTime) > 0.35
+            ) {
+              syncAudioTime(v.currentTime, true);
+            }
             if (Date.now() - lastSaveRef.current > 10_000) save();
           }}
           onProgress={(e) => {
@@ -378,8 +652,12 @@ export default function Player({
               setBufferedEnd(v.buffered.end(v.buffered.length - 1));
             }
           }}
-          onSeeked={() => save()}
+          onSeeked={(e) => {
+            syncAudioTime(e.currentTarget.currentTime, true);
+            save();
+          }}
           onEnded={() => {
+            audioRef.current?.pause();
             save(true);
             if (prefs.autoPlayNext && upNext[0]) {
               onSelectMovie(upNext[0]);
@@ -390,16 +668,60 @@ export default function Player({
             setError('Cannot play this file. Check codec compatibility (MP4 H.264 + AAC) or Drive access.');
           }}
         >
-          {subtitles && (
+          {subtitleUrl && activeSub && (
             <track
+              key={subtitleUrl}
               kind="subtitles"
-              label="Subtitles"
-              srcLang="en"
-              src={subtitles}
-              default={prefs.autoSubtitles}
+              label={activeSub.label}
+              srcLang={activeSub.lang || 'en'}
+              src={subtitleUrl}
+              default
             />
           )}
         </video>
+
+        {activeSidecarAudio && (
+          <audio
+            key={activeSidecarAudio.id}
+            ref={audioRef}
+            src={driveUrl(activeSidecarAudio.id, activeSidecarAudio.mime_type, activeSidecarAudio.size)}
+            preload="auto"
+            onLoadedMetadata={(e) => {
+              const a = e.currentTarget;
+              const v = videoRef.current;
+              a.volume = volume;
+              a.muted = muted;
+              a.playbackRate = speed;
+              if (v) {
+                try {
+                  a.currentTime = Math.max(
+                    0,
+                    Number.isFinite(a.duration) ? Math.min(a.duration, v.currentTime) : v.currentTime,
+                  );
+                } catch {
+                  // Ignore if not yet seekable.
+                }
+                if (!v.paused) a.play().catch(() => {});
+              }
+            }}
+            onCanPlay={(e) => {
+              setBuffering(false);
+              const v = videoRef.current;
+              const a = e.currentTarget;
+              if (v && !v.paused && a.paused) {
+                syncAudioTime(v.currentTime);
+                a.play().catch(() => {});
+              }
+            }}
+            onWaiting={() => setBuffering(true)}
+            onPlaying={() => setBuffering(false)}
+            onError={() => {
+              setBuffering(false);
+              setSelectedAudioKey('default');
+              setError(`Could not load audio track "${activeSidecarAudio.label}". Switched back to default audio.`);
+            }}
+          />
+        )}
 
         <div className="center-pulse" aria-hidden="true">
           {buffering ? (
@@ -433,6 +755,7 @@ export default function Player({
                 const next = Number(e.target.value);
                 setCurrentTime(next);
                 if (videoRef.current) videoRef.current.currentTime = next;
+                syncAudioTime(next, true);
                 scheduleHide();
               }}
             />
@@ -495,17 +818,80 @@ export default function Player({
             </div>
 
             <div className="ctrl-grp">
-              {movie.subtitle_file_id && (
-                <button
-                  className={ccOn ? 'p-btn on' : 'p-btn'}
-                  type="button"
-                  aria-pressed={ccOn}
-                  aria-label="Toggle subtitles"
-                  onClick={toggleCc}
-                >
-                  <Icon name="cc" size={17} />
-                </button>
-              )}
+              {showTracksButton &&
+                (singleSubtitleOnly ? (
+                  <button
+                    className={selectedSubId ? 'p-btn on' : 'p-btn'}
+                    type="button"
+                    aria-pressed={Boolean(selectedSubId)}
+                    aria-label="Toggle subtitles"
+                    onClick={toggleCc}
+                  >
+                    <Icon name="cc" size={17} />
+                  </button>
+                ) : (
+                  <div className="tracks-wrap">
+                    <button
+                      className={tracksButtonActive ? 'p-btn on' : 'p-btn'}
+                      type="button"
+                      aria-label="Audio and subtitles"
+                      aria-expanded={tracksMenuOpen}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSpeedMenuOpen(false);
+                        setTracksMenuOpen((o) => !o);
+                      }}
+                    >
+                      <Icon name="cc" size={17} />
+                    </button>
+                    {tracksMenuOpen && (
+                      <div className="tracks-menu" onClick={(e) => e.stopPropagation()}>
+                        <div className={audioChoices.length > 1 && availableSubtitles.length > 0 ? 'tracks-grid two-col' : 'tracks-grid'}>
+                          {audioChoices.length > 1 && (
+                            <div className="tracks-col">
+                              <div className="tracks-head">Audio</div>
+                              {audioChoices.map((choice) => (
+                                <button
+                                  key={choice.key}
+                                  type="button"
+                                  className={selectedAudioKey === choice.key ? 'active' : ''}
+                                  onClick={() => handleSelectAudio(choice)}
+                                >
+                                  <span>{choice.label}</span>
+                                  {selectedAudioKey === choice.key && <Icon name="check" size={14} />}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {availableSubtitles.length > 0 && (
+                            <div className="tracks-col">
+                              <div className="tracks-head">Subtitles</div>
+                              <button
+                                type="button"
+                                className={selectedSubId === null ? 'active' : ''}
+                                onClick={() => handleSelectSubtitle(null)}
+                              >
+                                <span>Off</span>
+                                {selectedSubId === null && <Icon name="check" size={14} />}
+                              </button>
+                              {availableSubtitles.map((sub) => (
+                                <button
+                                  key={sub.id}
+                                  type="button"
+                                  className={selectedSubId === sub.id ? 'active' : ''}
+                                  onClick={() => handleSelectSubtitle(sub.id)}
+                                >
+                                  <span>{sub.label}</span>
+                                  {selectedSubId === sub.id && <Icon name="check" size={14} />}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
               <div className="speed-wrap">
                 <button
                   className="p-btn speed-btn"
@@ -514,6 +900,7 @@ export default function Player({
                   aria-expanded={speedMenuOpen}
                   onClick={(e) => {
                     e.stopPropagation();
+                    setTracksMenuOpen(false);
                     setSpeedMenuOpen((o) => !o);
                   }}
                 >
@@ -557,9 +944,27 @@ export default function Player({
 
         <div className="below-head">
           <div className="below-info">
+            {isEpisode(movie) && movie.series_name && (
+              <Link
+                className="below-parent"
+                to={routePath({ name: 'series', series: movie.series_name })}
+              >
+                {movie.series_name}
+              </Link>
+            )}
+            {!isEpisode(movie) && movie.collection_name && collectionCount >= 2 && (
+              <Link
+                className="below-parent"
+                to={routePath({ name: 'collection', collection: movie.collection_name })}
+              >
+                {movie.collection_name}
+              </Link>
+            )}
             <h1>{movie.title}</h1>
             {metaLine && <div className="below-meta">{metaLine}</div>}
-            {movie.overview && <p className="below-desc">{movie.overview}</p>}
+            {(movie.overview || movie.series_overview) && (
+              <p className="below-desc">{movie.overview || movie.series_overview}</p>
+            )}
           </div>
           <div className="below-actions">
             <button
@@ -598,7 +1003,11 @@ export default function Player({
                     </div>
                     <div className="un-meta">
                       <strong>{next.title}</strong>
-                      {next.year && <span>{next.year}</span>}
+                      <span>
+                        {isEpisode(next)
+                          ? [next.series_name, formatEpisodeCode(next.season, next.episode)].filter(Boolean).join(' · ')
+                          : next.year ?? ''}
+                      </span>
                     </div>
                   </button>
                 );

@@ -30,7 +30,7 @@ export default function WatchPage({
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <div className="auth-mark" aria-hidden="true">M</div>
+          <div className="auth-mark" aria-hidden="true">S</div>
           <h1 className="sentence">Movie not found</h1>
           <p>This video is not available in your library.</p>
           <Link to="/" className="btn btn-pri auth-btn">

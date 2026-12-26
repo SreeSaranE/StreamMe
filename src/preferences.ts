@@ -1,14 +1,13 @@
 export type ThemeMode = 'system' | 'dark' | 'light';
 type ResumeMode = 'auto' | 'start';
-type SubtitleSize = 'small' | 'medium' | 'large';
+export type SubtitleSize = 'small' | 'medium' | 'large';
 export type SkipSeconds = 5 | 10 | 15 | 30;
 export type PlaybackSpeed = 0.75 | 1 | 1.25 | 1.5 | 2;
-type SyncIntervalMinutes = 10 | 30 | 0;
+export type SyncIntervalMinutes = 10 | 30 | 0;
 
 export interface Preferences {
   themeMode: ThemeMode;
   sidebarCollapsed: boolean;
-  reduceMotion: boolean;
   resumeMode: ResumeMode;
   skipSeconds: SkipSeconds;
   defaultSpeed: PlaybackSpeed;
@@ -21,7 +20,6 @@ export interface Preferences {
 export const DEFAULT_PREFERENCES: Preferences = {
   themeMode: 'light',
   sidebarCollapsed: false,
-  reduceMotion: false,
   resumeMode: 'auto',
   skipSeconds: 10,
   defaultSpeed: 1,
@@ -57,7 +55,6 @@ export function loadPreferences(): Preferences {
     return {
       themeMode: pick(parsed.themeMode, THEME_MODES, DEFAULT_PREFERENCES.themeMode),
       sidebarCollapsed: typeof parsed.sidebarCollapsed === 'boolean' ? parsed.sidebarCollapsed : DEFAULT_PREFERENCES.sidebarCollapsed,
-      reduceMotion: typeof parsed.reduceMotion === 'boolean' ? parsed.reduceMotion : DEFAULT_PREFERENCES.reduceMotion,
       resumeMode: pick(parsed.resumeMode, RESUME_MODES, DEFAULT_PREFERENCES.resumeMode),
       skipSeconds: pick(parsed.skipSeconds, SKIP_SECONDS, DEFAULT_PREFERENCES.skipSeconds),
       defaultSpeed: pick(parsed.defaultSpeed, PLAYBACK_SPEEDS, DEFAULT_PREFERENCES.defaultSpeed),
@@ -88,7 +85,6 @@ export function applyPreferencesToDom(prefs: Preferences): 'dark' | 'light' {
   const root = document.documentElement;
   root.dataset.theme = resolved;
   root.dataset.collapsed = String(prefs.sidebarCollapsed);
-  root.dataset.motion = prefs.reduceMotion ? 'reduced' : 'normal';
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) meta.setAttribute('content', resolved === 'dark' ? '#0a0a0a' : '#f7f7f7');
   return resolved;

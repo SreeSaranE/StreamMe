@@ -1,4 +1,4 @@
-# My Media
+# StreamMe
 
 A small streaming web app for the videos in a Google Drive folder named `media`.
 React front end on static hosting, Supabase for sign-in and data, no server of your own.
@@ -12,9 +12,9 @@ React front end on static hosting, Supabase for sign-in and data, no server of y
 | Topic | Reality |
 | --- | --- |
 | Seeking | Works. The Drive API accepts HTTP `Range` requests. |
-| Authentication | `<video>` cannot send an `Authorization` header. A service worker (`public/sw.js`) adds it. |
+| Authentication | `<video>` / `<audio>` cannot send an `Authorization` header. A service worker (`public/sw.js`) adds it. |
 | Transcoding | None. Drive sends the original file, so your connection must keep up with its bitrate. |
-| Quotas | Drive can temporarily refuse downloads of a file that was fetched very heavily. This is unlikely with 3 users. |
+| Quotas | Drive can temporarily refuse downloads of a file that was fetched very heavily. This is unlikely with 5 users. |
 | Google AI Pro | Gives you storage. It does not change what the browser can play. |
 
 ### Browser playback
@@ -26,11 +26,19 @@ React front end on static hosting, Supabase for sign-in and data, no server of y
 | HEVC / H.265 | Depends on the device's hardware. |
 | AC3, DTS, TrueHD audio | Often silent or fails. Convert to AAC. |
 | Subtitles inside the file | Not shown. Use a `.srt` or `.vtt` file next to the movie. |
+| Multiple audio tracks inside the file | Selectable natively in Safari only. For all browsers, use sidecar `.m4a` files (auto-extracted by `prepare-media.sh`). |
 
 To repackage an MKV that already has H.264 video, without re-encoding the picture:
 
 ```sh
 ffmpeg -i in.mkv -map 0:v:0 -map 0:a:0 -c:v copy -c:a aac -ac 2 -b:a 192k -movflags +faststart out.mp4
+```
+
+For recursive batch auditing and conversion (parallelized, auto-skips already compatible files, extracts embedded text `.srt` subtitles and secondary `.m4a` audio tracks unless `--no-subs` / `--no-extra-audio` is passed, and uses NVENC/VAAPI hardware encoding only when video isn't H.264):
+
+```sh
+./scripts/prepare-media.sh --audit /path/to/Movies
+./scripts/prepare-media.sh /path/to/Movies
 ```
 
 ### Authentication design
@@ -58,12 +66,11 @@ Video never passes through Supabase or your web host.
 - An authorized user could copy the one-hour token from their browser and download anything
   in `media`. Put only content they may have in that folder.
 - Removing someone stops new tokens. A token they already hold lasts up to one hour.
-- The 3-user limit is enforced in the database. Every table has row level security.
+- The 5-user limit is enforced in the database. Every table has row level security.
 
 ### Other limits
 
 - A free Supabase project pauses after about a week without activity. Restore it from the dashboard.
-- The library view shows up to 1000 videos (Supabase's default row limit).
 
 ## Setup
 
@@ -86,8 +93,8 @@ You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accoun
 1. Create a project at <https://supabase.com>.
 2. **Authentication → Sign In / Providers**: enable **Google** with the client ID and secret
    from step 1.5. **Disable the Email provider.**
-3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, then `supabase/migrations/20261226000000_tmdb_metadata.sql`.
-4. In the SQL editor, add up to 3 people (lowercase Google addresses):
+3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, `supabase/migrations/20261226000000_tmdb_metadata.sql`, `supabase/migrations/20261226000001_user_limit_5.sql`, `supabase/migrations/20261226000002_multi_tracks.sql`, then `supabase/migrations/20261226000003_franchises_and_series.sql`.
+4. In the SQL editor, add up to 5 people (lowercase Google addresses):
 
    ```sql
    insert into public.allowed_users (email) values
@@ -99,7 +106,7 @@ You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accoun
 
    ```sh
    npx supabase login
-   npx supabase functions deploy media --project-ref YOUR-PROJECT-REF
+   npx supabase functions deploy media --project-ref YOUR-PROJECT-REF --no-verify-jwt
    ```
 
 6. **Edge Functions → Secrets**, add:
@@ -124,12 +131,26 @@ npm run dev
 
 ### 4. Deploy to Cloudflare Pages
 
+**Option A — Git-connected (Dashboard):**
+
+1. Go to **Workers & Pages → Create → Pages → Connect to Git** and select your repo.
+2. Configure the build:
+   - **Production branch:** `develop`
+   - **Framework preset:** `None` (or Vite)
+   - **Build command:** `npm run build`
+   - **Build output directory:** `dist`
+3. Add environment variables: `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `NODE_VERSION=22`.
+
+**Option B — CLI quick deploy:**
+
 ```sh
 npm run build
-npx wrangler pages deploy dist --project-name my-media
+npx wrangler pages deploy dist --project-name streamme
 ```
 
-The build reads `.env`, so no hosting variables are needed. Then take the URL it prints and:
+The CLI build reads `.env`, so no hosting variables are needed.
+
+Then take the `https://<project>.pages.dev` URL it prints and:
 
 1. Set it as **Site URL** and add it to **Redirect URLs** in Supabase.
 2. Add it to the `ALLOWED_ORIGIN` secret.
@@ -138,13 +159,15 @@ On your phone, open the URL and choose **Add to Home Screen**.
 
 ## Using it
 
-- Add videos to `media` (subfolders become rows). The library rescans when opened, at most
-  every 10 minutes, or when you tap **Refresh**.
-- Pages & routes: `/` (Home), `/mylist`, `/history`, `/folder/:name`, `/search?q=...`, `/watch/:id` (full-stage player), and `/settings` (click your email row at the bottom of the sidebar).
-- Settings (`/settings`) is the single place for theme (`Light` / `Dark` / `System`), playback defaults (resume, auto-subtitles, skip interval, default speed), Drive sync, and **Sign out**.
+- Add videos to `media` (top-level subfolders become sidebar links and Home rows). The library rescans when opened based on your auto-sync setting (`10m` / `30m` / `Off`, default `10m`), or when you tap **Refresh**.
+- Franchises (collections): group 2+ sequels inside a subfolder, e.g. `media/Movies/How to Train Your Dragon/HTTYD (2010).mp4` → collapses into one collection card sorted by year (single-movie subfolders stay standalone).
+- Web series: put episodes inside `media/Series/<Show Name>/Season 1/<Show> S01E01.mp4` (works with or without a `Season` subfolder if filenames use `S01E01`/`1x01`). TMDB fetches show poster & overview once per series.
+- Pages & routes: `/` (Home), `/mylist`, `/history`, `/folder/:name`, `/collection/:name`, `/series/:name`, `/search?q=...`, `/watch/:id` (full-stage player), and `/settings` (click your email row at the bottom of the sidebar).
+- Settings (`/settings`) is the single place for theme (`Light` / `Dark` / `System`), playback defaults (resume, auto-play next, auto-subtitles, subtitle size, skip interval, default speed), Drive sync (manual and auto-sync interval), and **Sign out**.
 - Player shortcuts: `Space`/`K` (play/pause), `←`/`→` (skip by your configured interval), `M` (mute), `C` (subtitles), `F` (fullscreen), `Esc` (back).
 - Poster: auto-fetched from TMDB when `TMDB_TOKEN` is set (and descriptions too). A sidecar image with the same name, such as `Arrival (2016).jpg` beside `Arrival (2016).mp4`, overrides TMDB.
-- Subtitles: `Arrival (2016).srt` or `Arrival (2016).en.srt`.
+- Subtitles: add one or more sidecar files next to the video, such as `Arrival (2016).en.srt`, `Arrival (2016).en.sdh.srt`, or `Arrival (2016).hi.srt` (`.vtt` also works).
+- Audio tracks: put alternate language audio sidecars next to the video, such as `Arrival (2016).hi.m4a` (`.aac`, `.mp3`, `.ogg`, `.opus` also work). Works across Chrome, Firefox, Edge, and Safari; embedded multi-audio inside an MP4 is also selectable natively in Safari.
 - Your position is saved every 10 seconds and when you pause, seek or leave.
 - Font & weights are configured in one file: `src/typography.ts` (automatically injected into `index.html` and CSS variables).
 
@@ -162,6 +185,6 @@ On your phone, open the URL and choose **Add to Home Screen**.
 ## Development
 
 ```sh
-npm test        # title parsing, TMDB matching, subtitles, resume logic, routing, preferences, typography, service worker ranges
+npm test        # title parsing, TMDB matching, multi-track audio/subtitles, pagination, resume logic, routing, preferences, typography, service worker ranges
 npm run build   # type check and production build
 ```

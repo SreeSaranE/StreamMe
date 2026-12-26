@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   ApiError,
+  fetchAllRows,
   getDriveToken,
   signOut,
   startStreaming,
@@ -11,12 +12,14 @@ import {
   type Progress,
 } from './api.ts';
 import Layout from './components/Layout.tsx';
+import CollectionPage from './pages/CollectionPage.tsx';
 import FolderPage from './pages/FolderPage.tsx';
 import HistoryPage from './pages/HistoryPage.tsx';
 import HomePage from './pages/HomePage.tsx';
 import MyListPage from './pages/MyListPage.tsx';
 import NotFoundPage from './pages/NotFoundPage.tsx';
 import SearchPage from './pages/SearchPage.tsx';
+import SeriesPage from './pages/SeriesPage.tsx';
 import SettingsPage from './pages/SettingsPage.tsx';
 import WatchPage from './pages/WatchPage.tsx';
 import {
@@ -70,8 +73,8 @@ export default function App() {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <div className="auth-mark" aria-hidden="true">M</div>
-          <h1>MY MEDIA</h1>
+          <div className="auth-mark" aria-hidden="true">S</div>
+          <h1>StreamMe</h1>
           <button
             className="btn btn-pri auth-btn"
             type="button"
@@ -127,46 +130,70 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
   useEffect(() => {
     switch (route.name) {
       case 'home':
-        document.title = 'My Media';
+        document.title = 'StreamMe';
         break;
       case 'mylist':
-        document.title = 'My List — My Media';
+        document.title = 'My List — StreamMe';
         break;
       case 'history':
-        document.title = 'History — My Media';
+        document.title = 'History — StreamMe';
         break;
       case 'folder':
-        document.title = `${route.folder} — My Media`;
+        document.title = `${route.folder} — StreamMe`;
+        break;
+      case 'collection':
+        document.title = `${route.collection} — StreamMe`;
+        break;
+      case 'series':
+        document.title = `${route.series} — StreamMe`;
         break;
       case 'search':
-        document.title = 'Search — My Media';
+        document.title = 'Search — StreamMe';
         break;
       case 'settings':
-        document.title = 'Settings — My Media';
+        document.title = 'Settings — StreamMe';
         break;
       case 'watch': {
         const movie = movies.find((m) => m.drive_file_id === route.id);
-        document.title = movie ? `${movie.title} — My Media` : 'My Media';
+        document.title = movie
+          ? movie.kind === 'episode' && movie.series_name
+            ? `${movie.series_name} — ${movie.title} — StreamMe`
+            : `${movie.title} — StreamMe`
+          : 'StreamMe';
         break;
       }
       case 'not-found':
-        document.title = 'Not Found — My Media';
+        document.title = 'Not Found — StreamMe';
         break;
     }
   }, [route, movies]);
 
   const load = useCallback(async () => {
-    const [m, p, f] = await Promise.all([
-      supabase.from('movies').select('*').eq('available', true).order('title'),
-      supabase.from('watch_progress').select('*'),
-      supabase.from('favorites').select('drive_file_id'),
+    const [movieRows, progressRows, favoriteRows] = await Promise.all([
+      fetchAllRows<Movie>((from, to) =>
+        supabase
+          .from('movies')
+          .select('*')
+          .eq('available', true)
+          .order('title')
+          .order('drive_file_id')
+          .range(from, to),
+      ),
+      fetchAllRows<Progress>((from, to) =>
+        supabase.from('watch_progress').select('*').order('drive_file_id').range(from, to),
+      ),
+      fetchAllRows<{ drive_file_id: string }>((from, to) =>
+        supabase
+          .from('favorites')
+          .select('drive_file_id')
+          .order('drive_file_id')
+          .range(from, to),
+      ),
     ]);
-    const failed = m.error ?? p.error ?? f.error;
-    if (failed) throw failed;
-    setMovies(m.data as Movie[]);
-    setProgress(Object.fromEntries((p.data as Progress[]).map((r) => [r.drive_file_id, r])));
-    setFavorites(new Set(f.data!.map((r) => r.drive_file_id as string)));
-    return m.data as Movie[];
+    setMovies(movieRows);
+    setProgress(Object.fromEntries(progressRows.map((r) => [r.drive_file_id, r])));
+    setFavorites(new Set(favoriteRows.map((r) => r.drive_file_id)));
+    return movieRows;
   }, []);
 
   const sync = useCallback(
@@ -276,7 +303,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <div className="auth-mark" aria-hidden="true">M</div>
+          <div className="auth-mark" aria-hidden="true">S</div>
           <h1 className="sentence">Not authorized</h1>
           <p>This Google account does not have access.</p>
           <button className="btn auth-btn" type="button" onClick={signOut}>
@@ -291,7 +318,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     return (
       <main className="auth-screen">
         <div className="auth-card">
-          <div className="auth-mark" aria-hidden="true">M</div>
+          <div className="auth-mark" aria-hidden="true">S</div>
           {error ? (
             <>
               <p className="auth-error">{error}</p>
@@ -381,6 +408,30 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
       page = (
         <FolderPage
           folder={route.folder}
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          error={error}
+          onFavorite={toggleFavorite}
+        />
+      );
+      break;
+    case 'collection':
+      page = (
+        <CollectionPage
+          collection={route.collection}
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          error={error}
+          onFavorite={toggleFavorite}
+        />
+      );
+      break;
+    case 'series':
+      page = (
+        <SeriesPage
+          series={route.series}
           movies={movies}
           progress={progress}
           favorites={favorites}

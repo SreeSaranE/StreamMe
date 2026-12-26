@@ -1,7 +1,7 @@
 // Streams private Drive files to <video>/<img>. Those elements cannot send an
 // Authorization header, so this worker intercepts /drive/<fileId> and adds it.
 const CHUNK = 8 * 1024 * 1024;
-const SAFE_TYPE = /^(video\/[\w.+-]+|image\/(jpeg|png|webp)|text\/(vtt|plain))$/;
+const SAFE_TYPE = /^(video\/[\w.+-]+|audio\/[\w.+-]+|image\/(jpeg|png|webp)|text\/(vtt|plain))$/;
 let token = null; // { value, expiresAt }. Memory only, never written to disk.
 
 self.addEventListener('install', () => self.skipWaiting());
