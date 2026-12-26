@@ -41,7 +41,7 @@ interface MovieCardProps {
   onFavorite: (movie: Movie) => void;
 }
 
-export function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps) {
+function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps) {
   const pct =
     progress && progress.duration_seconds > 0
       ? Math.min(100, Math.round((progress.position_seconds / progress.duration_seconds) * 100))
