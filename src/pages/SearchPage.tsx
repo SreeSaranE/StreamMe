@@ -10,6 +10,7 @@ interface SearchPageProps {
   favorites: Set<string>;
   error: string;
   onFavorite: (movie: Movie) => void;
+  onFavoriteGroup: (movies: Movie[], label: string) => void;
 }
 
 export default function SearchPage({
@@ -19,6 +20,7 @@ export default function SearchPage({
   favorites,
   error,
   onFavorite,
+  onFavoriteGroup,
 }: SearchPageProps) {
   const trimmed = query.trim();
   const q = trimmed.toLowerCase();
@@ -57,6 +59,7 @@ export default function SearchPage({
           progress={progress}
           favorites={favorites}
           onFavorite={onFavorite}
+          onFavoriteGroup={onFavoriteGroup}
         />
       ) : (
         <div className="empty-state">

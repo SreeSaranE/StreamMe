@@ -117,6 +117,8 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
 
   const toastTimerRef = useRef<number | undefined>(undefined);
   const syncingRef = useRef(false);
+  const favoritesRef = useRef(favorites);
+  favoritesRef.current = favorites;
   const syncIntervalRef = useRef(prefs.syncIntervalMinutes);
   syncIntervalRef.current = prefs.syncIntervalMinutes;
 
@@ -280,6 +282,56 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     [notify],
   );
 
+  const toggleFavoriteGroup = useCallback(
+    async (groupMovies: Movie[], label: string) => {
+      if (!groupMovies.length) return;
+      const ids = [...new Set(groupMovies.map((m) => m.drive_file_id))];
+      const prevSnapshot = new Set(favoritesRef.current);
+      const allLiked = ids.every((id) => prevSnapshot.has(id));
+      const adding = !allLiked;
+
+      setFavorites((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) {
+          if (adding) next.add(id);
+          else next.delete(id);
+        }
+        return next;
+      });
+
+      let failed: Error | null = null;
+      if (adding) {
+        for (let i = 0; i < ids.length; i += 500) {
+          const batch = ids.slice(i, i + 500).map((drive_file_id) => ({ drive_file_id }));
+          const { error: err } = await supabase
+            .from('favorites')
+            .upsert(batch, { onConflict: 'user_id,drive_file_id', ignoreDuplicates: true });
+          if (err) {
+            failed = new Error(err.message);
+            break;
+          }
+        }
+      } else {
+        for (let i = 0; i < ids.length; i += 200) {
+          const batch = ids.slice(i, i + 200);
+          const { error: err } = await supabase.from('favorites').delete().in('drive_file_id', batch);
+          if (err) {
+            failed = new Error(err.message);
+            break;
+          }
+        }
+      }
+
+      if (failed) {
+        setFavorites(prevSnapshot);
+        setError(failed.message);
+      } else {
+        notify(adding ? `Saved ${label} to My List` : `Removed ${label} from My List`);
+      }
+    },
+    [notify],
+  );
+
   const clearProgress = useCallback(
     async (driveFileId: string) => {
       const { error: err } = await supabase
@@ -387,6 +439,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           syncing={syncing}
           error={error}
           onFavorite={toggleFavorite}
+          onFavoriteGroup={toggleFavoriteGroup}
           onSync={() => sync(true)}
         />
       );
@@ -399,6 +452,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           favorites={favorites}
           error={error}
           onFavorite={toggleFavorite}
+          onFavoriteGroup={toggleFavoriteGroup}
         />
       );
       break;
@@ -422,6 +476,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           favorites={favorites}
           error={error}
           onFavorite={toggleFavorite}
+          onFavoriteGroup={toggleFavoriteGroup}
         />
       );
       break;
@@ -434,6 +489,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           favorites={favorites}
           error={error}
           onFavorite={toggleFavorite}
+          onFavoriteGroup={toggleFavoriteGroup}
         />
       );
       break;
@@ -446,6 +502,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           favorites={favorites}
           error={error}
           onFavorite={toggleFavorite}
+          onFavoriteGroup={toggleFavoriteGroup}
         />
       );
       break;
@@ -458,6 +515,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           favorites={favorites}
           error={error}
           onFavorite={toggleFavorite}
+          onFavoriteGroup={toggleFavoriteGroup}
         />
       );
       break;

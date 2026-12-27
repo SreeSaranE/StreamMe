@@ -398,6 +398,34 @@ svg.ico {
   color: var(--muted);
 }
 
+.page-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+}
+.page-head .page-title { margin: 0; }
+.page-head .collection-meta { margin: 4px 0 0; }
+
+.browse-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 20px;
+}
+.browse-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.filter-chip {
+  height: 30px;
+  padding: 0 11px;
+  font-size: 0.78rem;
+}
+
 /* Series detail page */
 .series-head {
   display: flex;
@@ -1018,6 +1046,7 @@ svg.ico {
   .tracks-grid.two-col {
     grid-template-columns: minmax(0, 1fr);
   }
+  .browse-bar { justify-content: flex-start; }
   .upnext-overlay {
     left: 16px;
     right: 16px;
