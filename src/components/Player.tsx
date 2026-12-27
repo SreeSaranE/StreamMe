@@ -9,13 +9,16 @@ import {
 } from '../api.ts';
 import { formatEpisodeCode, getUpNext, isEpisode } from '../catalog.ts';
 import {
+  computeScrubPosition,
   formatDuration,
   formatNativeAudioLabel,
   formatTime,
+  getTapSkipZone,
   initialAudioSyncState,
   isFinished,
   isInternalAudioPause,
   isPlayerBuffering,
+  isTouchPointer,
   onAudioError,
   onAudioReady,
   onAudioWaiting,
@@ -23,9 +26,13 @@ import {
   onSelectSidecarAudio,
   onTogglePlayWhileAudioBuffering,
   resolveSubtitles,
+  resolveVideoSurfaceTap,
   resumeAt,
+  shouldShowUpNextPrompt,
   srtToVtt,
+  stepVolume,
   type AudioSyncState,
+  type TapSkipZone,
 } from '../playback.ts';
 import type { PlaybackSpeed, Preferences } from '../preferences.ts';
 import { Link, routePath } from '../router.tsx';
@@ -92,12 +99,18 @@ export default function Player({
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<WebkitVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
+  const scrubberRef = useRef<HTMLDivElement>(null);
   // Stays false until metadata/resume seek completes so 0:00 never overwrites saved progress.
   const readyRef = useRef(false);
   const lastSaveRef = useRef(0);
   const lastSubIdRef = useRef<string | null>(null);
   const hideTimerRef = useRef<number | undefined>(undefined);
+  const tapTimerRef = useRef<number | undefined>(undefined);
+  const skipHudTimerRef = useRef<number | undefined>(undefined);
+  const volHudTimerRef = useRef<number | undefined>(undefined);
+  const lastTouchTapRef = useRef<{ time: number; zone: TapSkipZone }>({ time: 0, zone: 'center' });
   const syncStateRef = useRef<AudioSyncState>(initialAudioSyncState());
+  const lastPointerTypeRef = useRef<string>('mouse');
   const mountedRef = useRef(true);
 
   const availableSubtitles = useMemo(() => resolveSubtitles(movie), [movie]);
@@ -120,10 +133,19 @@ export default function Player({
   const [speed, setSpeed] = useState<PlaybackSpeed>(prefs.defaultSpeed);
   const [speedMenuOpen, setSpeedMenuOpen] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [touchMode, setTouchMode] = useState<boolean>(
+    () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)').matches),
+  );
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [hoverTip, setHoverTip] = useState<{ pct: number; time: number } | null>(null);
+  const [scrubTip, setScrubTip] = useState<{ pct: number; time: number } | null>(null);
   const [error, setError] = useState('');
   const [saveError, setSaveError] = useState('');
+  const [skipHud, setSkipHud] = useState<{ side: 'left' | 'right'; seconds: number } | null>(null);
+  const [volHud, setVolHud] = useState<string | null>(null);
+  const [ended, setEnded] = useState(false);
+  const [upNextDismissed, setUpNextDismissed] = useState(false);
+  const [nextCountdown, setNextCountdown] = useState<number | null>(null);
 
   const audioChoices = useMemo<AudioChoice[]>(() => {
     const choices: AudioChoice[] = [];
@@ -162,6 +184,14 @@ export default function Player({
   );
 
   const upNext = useMemo(() => getUpNext(movie, movies), [movies, movie]);
+  const nextItem = upNext[0] ?? null;
+  const nextItemLabel = nextItem
+    ? isEpisode(nextItem)
+      ? [formatEpisodeCode(nextItem.season, nextItem.episode), nextItem.title]
+          .filter(Boolean)
+          .join(' · ')
+      : nextItem.title
+    : '';
   const episodeCode = isEpisode(movie) ? formatEpisodeCode(movie.season, movie.episode) : '';
   const collectionCount = useMemo(() => {
     if (isEpisode(movie) || !movie.collection_name?.trim()) return 0;
@@ -214,6 +244,17 @@ export default function Player({
     setSpeed(prefs.defaultSpeed);
     setSpeedMenuOpen(false);
     setControlsVisible(true);
+    setIsScrubbing(false);
+    setScrubTip(null);
+    setEnded(false);
+    setUpNextDismissed(false);
+    setNextCountdown(null);
+    setSkipHud(null);
+    setVolHud(null);
+    window.clearTimeout(tapTimerRef.current);
+    window.clearTimeout(skipHudTimerRef.current);
+    window.clearTimeout(volHudTimerRef.current);
+    lastTouchTapRef.current = { time: 0, zone: 'center' };
   }, [
     movie.drive_file_id,
     movie.duration_seconds,
@@ -227,6 +268,9 @@ export default function Player({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      window.clearTimeout(tapTimerRef.current);
+      window.clearTimeout(skipHudTimerRef.current);
+      window.clearTimeout(volHudTimerRef.current);
     };
   }, []);
 
@@ -272,17 +316,37 @@ export default function Player({
     window.clearTimeout(hideTimerRef.current);
     setControlsVisible(true);
     const v = videoRef.current;
-    if (v && !v.paused && !menuOpen) {
+    if (v && !v.paused && !menuOpen && !isScrubbing) {
       hideTimerRef.current = window.setTimeout(() => {
         setControlsVisible(false);
-      }, 2400);
+      }, touchMode ? 3200 : 2400);
     }
-  }, [menuOpen]);
+  }, [isScrubbing, menuOpen, touchMode]);
+
+  const hideControlsNow = useCallback(() => {
+    window.clearTimeout(hideTimerRef.current);
+    setControlsVisible(false);
+  }, []);
 
   useEffect(() => {
     scheduleHide();
     return () => window.clearTimeout(hideTimerRef.current);
-  }, [playing, menuOpen, scheduleHide]);
+  }, [playing, menuOpen, isScrubbing, scheduleHide]);
+
+  useEffect(() => {
+    if (!isScrubbing) return;
+    const endScrub = () => {
+      setIsScrubbing(false);
+      setScrubTip(null);
+      scheduleHide();
+    };
+    window.addEventListener('pointerup', endScrub);
+    window.addEventListener('pointercancel', endScrub);
+    return () => {
+      window.removeEventListener('pointerup', endScrub);
+      window.removeEventListener('pointercancel', endScrub);
+    };
+  }, [isScrubbing, scheduleHide]);
 
   useEffect(() => {
     const onVisibilityChange = () => {
@@ -455,16 +519,39 @@ export default function Player({
   }, [activeSidecarAudio, applySyncState, pauseForAudioBuffer, scheduleHide, syncAudioTime]);
 
   const seekBy = useCallback(
-    (delta: number) => {
+    (delta: number, revealControls = true) => {
       const v = videoRef.current;
       if (!v || !Number.isFinite(v.duration)) return;
       const next = Math.max(0, Math.min(v.duration, v.currentTime + delta));
       v.currentTime = next;
       syncAudioTime(next, true);
       setCurrentTime(next);
-      scheduleHide();
+      if (revealControls) scheduleHide();
     },
     [scheduleHide, syncAudioTime],
+  );
+
+  const adjustVolume = useCallback(
+    (delta: number) => {
+      const { volume: nextVol, muted: nextMuted } = stepVolume(volume, muted, delta);
+      const v = videoRef.current;
+      const a = audioRef.current;
+      setVolume(nextVol);
+      setMuted(nextMuted);
+      if (v) {
+        v.volume = nextVol;
+        v.muted = activeSidecarAudio ? true : nextMuted;
+      }
+      if (a) {
+        a.volume = nextVol;
+        a.muted = nextMuted;
+      }
+      setVolHud(nextMuted ? 'Muted' : `${Math.round(nextVol * 100)}%`);
+      window.clearTimeout(volHudTimerRef.current);
+      volHudTimerRef.current = window.setTimeout(() => setVolHud(null), 900);
+      scheduleHide();
+    },
+    [activeSidecarAudio, muted, scheduleHide, volume],
   );
 
   const toggleMute = useCallback(() => {
@@ -567,6 +654,17 @@ export default function Player({
   }, []);
 
   useEffect(() => {
+    if (nextCountdown === null || !nextItem) return;
+    if (nextCountdown <= 0) {
+      setNextCountdown(null);
+      handleSelectNext(nextItem);
+      return;
+    }
+    const timer = window.setTimeout(() => setNextCountdown((c) => (c === null ? null : c - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [nextCountdown, nextItem, handleSelectNext]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.matches('input, textarea, select') || target.isContentEditable)) {
@@ -584,6 +682,15 @@ export default function Player({
       } else if (e.key === 'ArrowRight') {
         e.preventDefault();
         seekBy(prefs.skipSeconds);
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        adjustVolume(0.05);
+      } else if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        adjustVolume(-0.05);
+      } else if (e.shiftKey && e.key.toLowerCase() === 'n' && nextItem) {
+        e.preventDefault();
+        handleSelectNext(nextItem);
       } else if (e.key.toLowerCase() === 'm') {
         toggleMute();
       } else if (e.key.toLowerCase() === 'c') {
@@ -594,7 +701,18 @@ export default function Player({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleClose, togglePlay, seekBy, prefs.skipSeconds, toggleMute, toggleCc, toggleFullscreen]);
+  }, [
+    handleClose,
+    togglePlay,
+    seekBy,
+    adjustVolume,
+    nextItem,
+    handleSelectNext,
+    prefs.skipSeconds,
+    toggleMute,
+    toggleCc,
+    toggleFullscreen,
+  ]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -628,11 +746,68 @@ export default function Player({
     }
   }
 
-  function handleScrubHover(e: MouseEvent<HTMLDivElement>) {
-    if (!duration) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    setHoverTip({ pct: ratio * 100, time: ratio * duration });
+  const getClickPointerType = (e: MouseEvent<HTMLVideoElement>) =>
+    (e.nativeEvent as globalThis.PointerEvent).pointerType || lastPointerTypeRef.current;
+
+  function handleVideoClick(e: MouseEvent<HTMLVideoElement>) {
+    const pointerType = getClickPointerType(e);
+    if (isTouchPointer(pointerType) && !menuOpen) {
+      const rect = e.currentTarget.getBoundingClientRect();
+      const zone = getTapSkipZone(e.clientX, rect.left, rect.width);
+      if (zone !== 'center') {
+        const now = Date.now();
+        if (now - lastTouchTapRef.current.time <= 300 && lastTouchTapRef.current.zone === zone) {
+          window.clearTimeout(tapTimerRef.current);
+          lastTouchTapRef.current = { time: now, zone };
+          seekBy(zone === 'left' ? -prefs.skipSeconds : prefs.skipSeconds, false);
+          setSkipHud((prev) => ({
+            side: zone,
+            seconds: prev?.side === zone ? prev.seconds + prefs.skipSeconds : prefs.skipSeconds,
+          }));
+          window.clearTimeout(skipHudTimerRef.current);
+          skipHudTimerRef.current = window.setTimeout(() => setSkipHud(null), 750);
+          return;
+        }
+        lastTouchTapRef.current = { time: now, zone };
+        window.clearTimeout(tapTimerRef.current);
+        const action = resolveVideoSurfaceTap({
+          pointerType,
+          controlsVisible,
+          playing,
+          menuOpen,
+        });
+        tapTimerRef.current = window.setTimeout(() => {
+          if (action === 'show-controls') scheduleHide();
+          else if (action === 'hide-controls') hideControlsNow();
+        }, 240);
+        return;
+      }
+      window.clearTimeout(tapTimerRef.current);
+      lastTouchTapRef.current = { time: 0, zone: 'center' };
+    }
+
+    const action = resolveVideoSurfaceTap({
+      pointerType,
+      controlsVisible,
+      playing,
+      menuOpen,
+    });
+    if (action === 'close-menus') {
+      setSpeedMenuOpen(false);
+      setTracksMenuOpen(false);
+      scheduleHide();
+    } else if (action === 'toggle-play') {
+      togglePlay();
+    } else if (action === 'show-controls') {
+      scheduleHide();
+    } else {
+      hideControlsNow();
+    }
+  }
+
+  function handleVideoDoubleClick(e: MouseEvent<HTMLVideoElement>) {
+    if (isTouchPointer(getClickPointerType(e))) return;
+    toggleFullscreen();
   }
 
   function handleMarkWatched() {
@@ -661,23 +836,41 @@ export default function Player({
     : [movie.year, formatDuration(duration)].filter(Boolean).join(' · ');
   const stageClass = [
     'video-stage',
-    !playing ? 'is-paused' : '',
-    !controlsVisible && playing && !menuOpen ? 'controls-hidden' : '',
+    touchMode ? 'is-touch' : '',
+    !controlsVisible && playing && !menuOpen && !isScrubbing ? 'controls-hidden' : '',
   ]
     .filter(Boolean)
     .join(' ');
+  const showCenterPlayPause =
+    !buffering && !menuOpen && (!playing || (touchMode && controlsVisible));
+  const showUpNextOverlay = shouldShowUpNextPrompt(
+    currentTime,
+    duration,
+    Boolean(nextItem),
+    upNextDismissed,
+    ended,
+  );
 
   return (
     <div className="player-wrap">
       <div
         ref={stageRef}
         className={stageClass}
-        onPointerMove={scheduleHide}
-        onPointerLeave={() => {
-          if (playing && !menuOpen) setControlsVisible(false);
+        onPointerDownCapture={(e) => {
+          const pt = e.pointerType || 'mouse';
+          lastPointerTypeRef.current = pt;
+          setTouchMode(isTouchPointer(pt));
+        }}
+        onPointerMove={(e) => {
+          if (e.pointerType === 'mouse') scheduleHide();
+        }}
+        onPointerLeave={(e) => {
+          if (e.pointerType === 'mouse' && playing && !menuOpen && !isScrubbing) {
+            setControlsVisible(false);
+          }
         }}
       >
-        <div className="stage-top">
+        <div className="stage-top" onPointerDown={scheduleHide}>
           <button
             className="p-btn"
             type="button"
@@ -697,8 +890,8 @@ export default function Player({
           autoPlay
           playsInline
           preload="metadata"
-          onClick={togglePlay}
-          onDoubleClick={toggleFullscreen}
+          onClick={handleVideoClick}
+          onDoubleClick={handleVideoDoubleClick}
           onLoadedMetadata={(e) => {
             const v = e.currentTarget as WebkitVideoElement;
             v.playbackRate = speed;
@@ -720,6 +913,10 @@ export default function Player({
             applySyncState({ ...syncStateRef.current, videoBuffering: false });
           }}
           onPlay={() => {
+            if (ended) {
+              setEnded(false);
+              setNextCountdown(null);
+            }
             const v = videoRef.current;
             const a = audioRef.current;
             if (v && activeSidecarAudio && syncStateRef.current.audioBuffering) {
@@ -759,6 +956,10 @@ export default function Player({
           }}
           onCanPlay={() => applySyncState({ ...syncStateRef.current, videoBuffering: false })}
           onSeeking={(e) => {
+            if (ended) {
+              setEnded(false);
+              setNextCountdown(null);
+            }
             const v = e.currentTarget;
             syncAudioTime(v.currentTime, true);
             const a = audioRef.current;
@@ -805,8 +1006,10 @@ export default function Player({
             });
             audioRef.current?.pause();
             save(true);
-            if (prefs.autoPlayNext && upNext[0]) {
-              onSelectMovie(upNext[0]);
+            setEnded(true);
+            setUpNextDismissed(false);
+            if (prefs.autoPlayNext && nextItem) {
+              setNextCountdown(5);
             }
           }}
           onError={() => {
@@ -884,21 +1087,83 @@ export default function Player({
           />
         )}
 
-        <div className="center-pulse" aria-hidden="true">
+        <div className="center-pulse">
           {buffering ? (
-            <div className="center-spinner" />
+            <div className="center-spinner" aria-hidden="true" />
           ) : (
-            <div className="center-pulse-btn">
-              <Icon name="play" size={24} />
-            </div>
+            <button
+              type="button"
+              className={showCenterPlayPause ? 'center-pulse-btn visible' : 'center-pulse-btn'}
+              onClick={togglePlay}
+              aria-label={playing ? 'Pause' : 'Play'}
+              aria-hidden={!showCenterPlayPause}
+              tabIndex={showCenterPlayPause ? 0 : -1}
+            >
+              <Icon name={playing ? 'pause' : 'play'} size={24} />
+            </button>
           )}
         </div>
 
-        <div className="stage-controls">
+        {volHud && (
+          <div className="stage-hud" aria-live="polite">
+            {volHud}
+          </div>
+        )}
+
+        {skipHud && (
+          <div className={`skip-hud ${skipHud.side}`} aria-live="polite">
+            {skipHud.side === 'left' ? `-${skipHud.seconds}s` : `+${skipHud.seconds}s`}
+          </div>
+        )}
+
+        {showUpNextOverlay && nextItem && (
+          <div className="upnext-overlay" onPointerDown={(e) => e.stopPropagation()}>
+            <div className="upnext-eyebrow">
+              {nextCountdown !== null
+                ? `Up next in ${nextCountdown}s`
+                : isEpisode(nextItem)
+                  ? 'Next episode'
+                  : 'Up next'}
+            </div>
+            <div className="upnext-title">{nextItemLabel}</div>
+            <div className="upnext-actions">
+              <button
+                type="button"
+                className="btn btn-pri"
+                onClick={() => handleSelectNext(nextItem)}
+              >
+                Play now
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  setUpNextDismissed(true);
+                  setNextCountdown(null);
+                }}
+              >
+                {nextCountdown !== null ? 'Cancel' : 'Dismiss'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className="stage-controls" onPointerDown={scheduleHide}>
+          <div className="scrub-meta">
+            <span>{formatTime(currentTime)}</span>
+            <span>{formatTime(duration)}</span>
+          </div>
           <div
-            className="scrubber"
-            onMouseMove={handleScrubHover}
-            onMouseLeave={() => setHoverTip(null)}
+            ref={scrubberRef}
+            className={isScrubbing ? 'scrubber is-scrubbing' : 'scrubber'}
+            onPointerMove={(e) => {
+              if (e.pointerType !== 'mouse' || isScrubbing) return;
+              const rect = e.currentTarget.getBoundingClientRect();
+              setScrubTip(computeScrubPosition(e.clientX, rect.left, rect.width, duration));
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === 'mouse' && !isScrubbing) setScrubTip(null);
+            }}
           >
             <div className="scrub-track">
               <div className="scrub-buf" style={{ width: `${bufferedPct}%` }} />
@@ -912,17 +1177,36 @@ export default function Player({
               step={0.1}
               value={Math.min(currentTime, duration || 0)}
               aria-label="Seek timeline"
+              onPointerDown={(e) => {
+                setIsScrubbing(true);
+                window.clearTimeout(hideTimerRef.current);
+                setControlsVisible(true);
+                const rect = scrubberRef.current?.getBoundingClientRect();
+                if (rect) {
+                  setScrubTip(computeScrubPosition(e.clientX, rect.left, rect.width, duration));
+                }
+              }}
               onChange={(e) => {
                 const next = Number(e.target.value);
                 setCurrentTime(next);
                 if (videoRef.current) videoRef.current.currentTime = next;
                 syncAudioTime(next, true);
-                scheduleHide();
+                if (isScrubbing && duration > 0) {
+                  setScrubTip({
+                    pct: Math.max(0, Math.min(100, (next / duration) * 100)),
+                    time: next,
+                  });
+                } else {
+                  scheduleHide();
+                }
               }}
             />
-            {hoverTip && (
-              <div className="scrub-tip" style={{ left: `${hoverTip.pct}%` }}>
-                {formatTime(hoverTip.time)}
+            {scrubTip && (
+              <div
+                className="scrub-tip"
+                style={{ left: `clamp(26px, ${scrubTip.pct}%, calc(100% - 26px))` }}
+              >
+                {formatTime(scrubTip.time)}
               </div>
             )}
           </div>
@@ -953,6 +1237,17 @@ export default function Player({
               >
                 <Icon name="forward" size={16} />
               </button>
+              {nextItem && (
+                <button
+                  className="p-btn"
+                  type="button"
+                  onClick={() => handleSelectNext(nextItem)}
+                  aria-label={`Play next: ${nextItemLabel}`}
+                  title={`Next: ${nextItemLabel} (Shift+N)`}
+                >
+                  <Icon name="skipNext" size={16} />
+                </button>
+              )}
               <div className="vol-wrap">
                 <button
                   className="p-btn"

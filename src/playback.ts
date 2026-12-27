@@ -241,3 +241,72 @@ export function onTogglePlayWhileAudioBuffering(
     nextPlaying,
   };
 }
+
+type VideoTapAction = 'close-menus' | 'toggle-play' | 'show-controls' | 'hide-controls';
+
+export function isTouchPointer(pointerType: string | undefined): boolean {
+  return pointerType === 'touch' || pointerType === 'pen';
+}
+
+export function resolveVideoSurfaceTap(input: {
+  pointerType?: string;
+  controlsVisible: boolean;
+  playing: boolean;
+  menuOpen: boolean;
+}): VideoTapAction {
+  if (input.menuOpen) return 'close-menus';
+  if (!isTouchPointer(input.pointerType)) return 'toggle-play';
+  if (!input.controlsVisible) return 'show-controls';
+  if (input.playing) return 'hide-controls';
+  return 'show-controls';
+}
+
+export function computeScrubPosition(
+  clientX: number,
+  rectLeft: number,
+  rectWidth: number,
+  duration: number,
+): { pct: number; time: number } | null {
+  if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(rectWidth) || rectWidth <= 0) {
+    return null;
+  }
+  const ratio = Math.max(0, Math.min(1, (clientX - rectLeft) / rectWidth));
+  return { pct: ratio * 100, time: ratio * duration };
+}
+
+export function stepVolume(
+  currentVolume: number,
+  muted: boolean,
+  delta: number,
+): { volume: number; muted: boolean } {
+  const base = muted ? 0 : currentVolume;
+  const next = Math.round(Math.max(0, Math.min(1, base + delta)) * 100) / 100;
+  return { volume: next, muted: next === 0 };
+}
+
+export type TapSkipZone = 'left' | 'center' | 'right';
+
+export function getTapSkipZone(
+  clientX: number,
+  rectLeft: number,
+  rectWidth: number,
+): TapSkipZone {
+  if (!Number.isFinite(rectWidth) || rectWidth <= 0) return 'center';
+  const ratio = (clientX - rectLeft) / rectWidth;
+  if (ratio < 0.35) return 'left';
+  if (ratio > 0.65) return 'right';
+  return 'center';
+}
+
+export function shouldShowUpNextPrompt(
+  currentTime: number,
+  duration: number,
+  hasNext: boolean,
+  dismissed: boolean,
+  ended: boolean,
+): boolean {
+  if (!hasNext || dismissed) return false;
+  if (ended) return true;
+  if (!Number.isFinite(duration) || duration < 30 || !Number.isFinite(currentTime)) return false;
+  return duration - currentTime <= 15;
+}

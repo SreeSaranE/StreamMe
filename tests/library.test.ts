@@ -13,12 +13,15 @@ import {
   toMovies,
 } from '../supabase/functions/media/library.ts';
 import {
+  computeScrubPosition,
   formatDuration,
   formatNativeAudioLabel,
   formatTime,
+  getTapSkipZone,
   initialAudioSyncState,
   isInternalAudioPause,
   isPlayerBuffering,
+  isTouchPointer,
   onAudioError,
   onAudioReady,
   onAudioWaiting,
@@ -26,8 +29,11 @@ import {
   onSelectSidecarAudio,
   onTogglePlayWhileAudioBuffering,
   resolveSubtitles,
+  resolveVideoSurfaceTap,
   resumeAt,
+  shouldShowUpNextPrompt,
   srtToVtt,
+  stepVolume,
 } from '../src/playback.ts';
 import { DEFAULT_PREFERENCES, resolveTheme } from '../src/preferences.ts';
 import { buildGoogleFontsUrl, FONT_CONFIG } from '../src/typography.ts';
@@ -550,5 +556,114 @@ describe('sidecar audio sync state machine', () => {
     expect(isPlayerBuffering(audioOnlyReady.state)).toBe(true);
     expect(audioOnlyReady.state.videoBuffering).toBe(true);
     expect(audioOnlyReady.state.audioBuffering).toBe(false);
+  });
+});
+
+describe('mobile touch player helpers', () => {
+  it('identifies touch and pen pointers', () => {
+    expect(isTouchPointer('touch')).toBe(true);
+    expect(isTouchPointer('pen')).toBe(true);
+    expect(isTouchPointer('mouse')).toBe(false);
+    expect(isTouchPointer(undefined)).toBe(false);
+  });
+
+  it('reveals controls on touch when hidden while playing instead of toggling play', () => {
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'touch',
+        controlsVisible: false,
+        playing: true,
+        menuOpen: false,
+      }),
+    ).toBe('show-controls');
+  });
+
+  it('hides controls on touch when visible while playing and keeps them visible when paused', () => {
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'touch',
+        controlsVisible: true,
+        playing: true,
+        menuOpen: false,
+      }),
+    ).toBe('hide-controls');
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'pen',
+        controlsVisible: true,
+        playing: false,
+        menuOpen: false,
+      }),
+    ).toBe('show-controls');
+  });
+
+  it('toggles play on mouse clicks regardless of controls visibility', () => {
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'mouse',
+        controlsVisible: false,
+        playing: true,
+        menuOpen: false,
+      }),
+    ).toBe('toggle-play');
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'mouse',
+        controlsVisible: true,
+        playing: false,
+        menuOpen: false,
+      }),
+    ).toBe('toggle-play');
+  });
+
+  it('closes menus first for both mouse and touch when a menu is open', () => {
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'mouse',
+        controlsVisible: true,
+        playing: true,
+        menuOpen: true,
+      }),
+    ).toBe('close-menus');
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'touch',
+        controlsVisible: true,
+        playing: false,
+        menuOpen: true,
+      }),
+    ).toBe('close-menus');
+  });
+
+  it('computes and clamps scrub position and guards invalid inputs', () => {
+    expect(computeScrubPosition(150, 100, 200, 120)).toEqual({ pct: 25, time: 30 });
+    expect(computeScrubPosition(50, 100, 200, 120)).toEqual({ pct: 0, time: 0 });
+    expect(computeScrubPosition(400, 100, 200, 120)).toEqual({ pct: 100, time: 120 });
+    expect(computeScrubPosition(150, 100, 0, 120)).toBeNull();
+    expect(computeScrubPosition(150, 100, 200, 0)).toBeNull();
+    expect(computeScrubPosition(150, 100, 200, Number.NaN)).toBeNull();
+  });
+
+  it('steps volume cleanly and handles mute boundaries', () => {
+    expect(stepVolume(0.5, false, 0.05)).toEqual({ volume: 0.55, muted: false });
+    expect(stepVolume(0.98, false, 0.05)).toEqual({ volume: 1, muted: false });
+    expect(stepVolume(0.05, false, -0.05)).toEqual({ volume: 0, muted: true });
+    expect(stepVolume(0.8, true, 0.05)).toEqual({ volume: 0.05, muted: false });
+  });
+
+  it('classifies touch double-tap skip zones', () => {
+    expect(getTapSkipZone(110, 100, 200)).toBe('left');
+    expect(getTapSkipZone(200, 100, 200)).toBe('center');
+    expect(getTapSkipZone(290, 100, 200)).toBe('right');
+    expect(getTapSkipZone(10, 0, 0)).toBe('center');
+  });
+
+  it('shows up-next overlay near the end or when ended unless dismissed', () => {
+    expect(shouldShowUpNextPrompt(100, 120, true, false, false)).toBe(false);
+    expect(shouldShowUpNextPrompt(106, 120, true, false, false)).toBe(true);
+    expect(shouldShowUpNextPrompt(106, 120, true, true, false)).toBe(false);
+    expect(shouldShowUpNextPrompt(10, 20, true, false, false)).toBe(false);
+    expect(shouldShowUpNextPrompt(20, 20, true, false, true)).toBe(true);
+    expect(shouldShowUpNextPrompt(120, 120, false, false, true)).toBe(false);
   });
 });
