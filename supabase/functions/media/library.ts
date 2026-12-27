@@ -1,10 +1,13 @@
 // Pure helpers: turn a Drive folder listing into movie rows.
+export const FOLDER_MIME = 'application/vnd.google-apps.folder';
+
 export interface DriveFile {
   id: string;
   name: string;
   mimeType: string;
   size?: string;
   modifiedTime?: string;
+  parents?: string[];
   videoMediaMetadata?: { durationMillis?: string };
 }
 
@@ -200,7 +203,7 @@ export function parseTitle(name: string): { title: string; year: number | null }
   return { title: s || name, year };
 }
 
-export interface ParsedEpisode {
+interface ParsedEpisode {
   series_name: string;
   year: number | null;
   season: number;
@@ -350,6 +353,75 @@ export function toMovies(files: DriveFile[], folder: string, subpath: string[] =
   });
 }
 
+export function buildMoviesFromFlatDriveList(allFiles: DriveFile[], rootId?: string) {
+  const folderIds = new Set<string>();
+  const childrenByParent = new Map<string, DriveFile[]>();
+  const childIdsByParent = new Map<string, Set<string>>();
+
+  for (const file of allFiles) {
+    if (file.mimeType === FOLDER_MIME) folderIds.add(file.id);
+    for (const parentId of file.parents ?? []) {
+      let seenChildren = childIdsByParent.get(parentId);
+      if (!seenChildren) {
+        seenChildren = new Set<string>();
+        childIdsByParent.set(parentId, seenChildren);
+      }
+      if (seenChildren.has(file.id)) continue;
+      seenChildren.add(file.id);
+      let list = childrenByParent.get(parentId);
+      if (!list) {
+        list = [];
+        childrenByParent.set(parentId, list);
+      }
+      list.push(file);
+    }
+  }
+
+  let root = rootId?.trim() || '';
+  if (!root) {
+    const matching = allFiles.filter(
+      (f) => f.mimeType === FOLDER_MIME && f.name.trim().toLowerCase() === 'media',
+    );
+    const topLevel = matching.filter(
+      (f) => !(f.parents ?? []).some((parentId) => folderIds.has(parentId)),
+    );
+    const candidates = topLevel.length ? topLevel : matching;
+    if (candidates.length !== 1) {
+      throw new Error(
+        candidates.length > 1
+          ? 'Several "media" folders are shared with the service account. Set DRIVE_FOLDER_ID.'
+          : 'No "media" folder found. Share it with the service account email.',
+      );
+    }
+    root = candidates[0].id;
+  }
+
+  const rows: ReturnType<typeof toMovies> = [];
+  const queue: Array<{ id: string; folder: string; subpath: string[] }> = [
+    { id: root, folder: '', subpath: [] },
+  ];
+  const seen = new Set<string>();
+
+  while (queue.length) {
+    const { id, folder, subpath } = queue.shift()!;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const children = childrenByParent.get(id) ?? [];
+    rows.push(...toMovies(children, folder, subpath));
+    for (const c of children) {
+      if (c.mimeType === FOLDER_MIME) {
+        queue.push({
+          id: c.id,
+          folder: folder || c.name,
+          subpath: folder ? [...subpath, c.name] : [],
+        });
+      }
+    }
+  }
+
+  return rows;
+}
+
 export interface TmdbMovieResult {
   id: number;
   title?: string;
@@ -415,6 +487,26 @@ export function pickTmdbMatch(
     poster_url: match.poster_path ? `${TMDB_IMAGE_BASE}${match.poster_path}` : null,
     overview: match.overview?.trim() || null,
   };
+}
+
+export function shouldLookupTmdbMovie(
+  prev: { name: string; kind: string; tmdb_checked: boolean } | undefined,
+  row: { name: string; kind: string },
+  refreshMetadata = false,
+): boolean {
+  if (refreshMetadata) return true;
+  return !prev || !prev.tmdb_checked || prev.name !== row.name || prev.kind !== row.kind;
+}
+
+export function shouldLookupTmdbSeries(
+  seriesKey: string,
+  existingSeries: ReadonlyMap<string, unknown>,
+  prev: { series_name: string | null; tmdb_checked: boolean } | undefined,
+  refreshMetadata = false,
+): boolean {
+  if (refreshMetadata) return true;
+  if (existingSeries.has(seriesKey)) return false;
+  return !prev?.tmdb_checked || prev.series_name?.trim().toLowerCase() !== seriesKey;
 }
 
 const PAGE_SIZE = 1000;

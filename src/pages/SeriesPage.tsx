@@ -4,6 +4,7 @@ import {
   formatEpisodeCode,
   getNextSeriesEpisode,
   isEpisode,
+  isGroupFavorited,
   sortEpisodes,
 } from '../catalog.ts';
 import { Icon } from '../components/Icons.tsx';
@@ -17,6 +18,7 @@ interface SeriesPageProps {
   favorites: Set<string>;
   error: string;
   onFavorite: (movie: Movie) => void;
+  onFavoriteGroup: (movies: Movie[], label: string) => void;
 }
 
 export default function SeriesPage({
@@ -26,6 +28,7 @@ export default function SeriesPage({
   favorites,
   error,
   onFavorite,
+  onFavoriteGroup,
 }: SeriesPageProps) {
   const key = series.trim().toLowerCase();
   const episodes = useMemo(
@@ -90,6 +93,7 @@ export default function SeriesPage({
   ];
   const seasonEpisodes = episodes.filter((e) => (e.season ?? 1) === activeSeason);
   const nextProgress = nextEpisode ? progress[nextEpisode.drive_file_id] : undefined;
+  const seriesLiked = isGroupFavorited(episodes, favorites);
   const ctaLabel = nextEpisode
     ? `${nextProgress && !nextProgress.completed ? 'Continue' : 'Play'} ${formatEpisodeCode(nextEpisode.season, nextEpisode.episode) || nextEpisode.title}`
     : 'Play';
@@ -116,16 +120,24 @@ export default function SeriesPage({
           <h1 className="page-title">{title}</h1>
           <div className="collection-meta">{metaParts.join(' · ')}</div>
           {overview && <p className="series-overview">{overview}</p>}
-          {nextEpisode && (
-            <div className="series-actions">
+          <div className="series-actions">
+            {nextEpisode && (
               <Link
                 className="btn btn-pri"
                 to={routePath({ name: 'watch', id: nextEpisode.drive_file_id })}
               >
                 {ctaLabel}
               </Link>
-            </div>
-          )}
+            )}
+            <button
+              className={seriesLiked ? 'btn btn-pri' : 'btn'}
+              type="button"
+              aria-pressed={seriesLiked}
+              onClick={() => onFavoriteGroup(episodes, title)}
+            >
+              {seriesLiked ? 'In My List' : 'My List'}
+            </button>
+          </div>
         </div>
       </div>
 

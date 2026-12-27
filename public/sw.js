@@ -3,11 +3,17 @@
 const CHUNK = 8 * 1024 * 1024;
 const SAFE_TYPE = /^(video\/[\w.+-]+|audio\/[\w.+-]+|image\/(jpeg|png|webp)|text\/(vtt|plain))$/;
 let token = null; // { value, expiresAt }. Memory only, never written to disk.
+let pendingToken = null;
+let pendingForce = false;
 
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('message', (e) => {
-  if (e.data?.type === 'forget-token') token = null;
+  if (e.data?.type === 'forget-token') {
+    token = null;
+    pendingToken = null;
+    pendingForce = false;
+  }
 });
 
 self.addEventListener('fetch', (event) => {
@@ -27,7 +33,7 @@ function parseRange(header, size) {
   return { start, end: Math.min(end, start + CHUNK - 1) };
 }
 
-async function askPage(clientId) {
+async function askPage(clientId, force = false, failedToken) {
   const client =
     (clientId && (await self.clients.get(clientId))) ||
     (await self.clients.matchAll({ type: 'window' }))[0];
@@ -39,12 +45,46 @@ async function askPage(clientId) {
       clearTimeout(timer);
       resolve(e.data);
     };
-    client.postMessage({ type: 'need-token' }, [channel.port2]);
+    const msg = { type: 'need-token', force: Boolean(force) };
+    if (failedToken) msg.failedToken = failedToken;
+    client.postMessage(msg, [channel.port2]);
   });
 }
 
-async function getToken(clientId) {
-  if (!token || token.expiresAt - Date.now() < 60000) token = await askPage(clientId);
+async function getToken(clientId, force = false, failedToken) {
+  if (force) {
+    if (failedToken && token && token.value !== failedToken && token.expiresAt - Date.now() >= 60000) {
+      return token.value;
+    }
+    if (pendingToken && pendingForce) {
+      return (await pendingToken)?.value;
+    }
+    if (!failedToken || token?.value === failedToken) token = null;
+    pendingForce = true;
+    pendingToken = askPage(clientId, true, failedToken)
+      .then((t) => {
+        if (t) token = t;
+        return t;
+      })
+      .finally(() => {
+        pendingToken = null;
+        pendingForce = false;
+      });
+    return (await pendingToken)?.value;
+  }
+
+  if (pendingToken) return (await pendingToken)?.value;
+  if (!token || token.expiresAt - Date.now() < 60000) {
+    pendingToken = askPage(clientId, false)
+      .then((t) => {
+        if (t) token = t;
+        return t;
+      })
+      .finally(() => {
+        pendingToken = null;
+      });
+    return (await pendingToken)?.value;
+  }
   return token?.value;
 }
 
@@ -61,21 +101,21 @@ async function stream(event, url) {
   if (range === false)
     return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${size}` } });
 
-  const call = async () => {
-    const value = await getToken(event.clientId);
-    if (!value) return new Response('Not signed in', { status: 401 });
+  const call = async (force = false, failedToken) => {
+    const value = await getToken(event.clientId, force, failedToken);
+    if (!value) return { res: new Response('Not signed in', { status: 401 }), usedToken: null };
     const headers = { Authorization: `Bearer ${value}` };
     if (range) headers.Range = `bytes=${range.start}-${range.end}`;
-    return fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, {
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, {
       headers,
       signal: request.signal,
     });
+    return { res, usedToken: value };
   };
 
-  let res = await call();
-  if (res.status === 401) {
-    token = null;
-    res = await call();
+  let { res, usedToken } = await call(false);
+  if (res.status === 401 && usedToken) {
+    ({ res } = await call(true, usedToken));
   }
   if (!res.ok) return new Response(res.body, { status: res.status });
   if (range && res.status !== 206) return new Response('Range ignored', { status: 502 });

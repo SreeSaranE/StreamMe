@@ -12,9 +12,11 @@ interface SettingsPageProps {
   prefs: Preferences;
   movies: Movie[];
   syncing: boolean;
+  error: string;
   userEmail: string;
   onUpdatePrefs: (patch: Partial<Preferences>) => void;
   onSync: () => void;
+  onRefreshMetadata: () => void;
   onSignOut: () => void;
 }
 
@@ -43,9 +45,11 @@ export default function SettingsPage({
   prefs,
   movies,
   syncing,
+  error,
   userEmail,
   onUpdatePrefs,
   onSync,
+  onRefreshMetadata,
   onSignOut,
 }: SettingsPageProps) {
   const countLabel = `${movies.length} video${movies.length === 1 ? '' : 's'}`;
@@ -54,6 +58,11 @@ export default function SettingsPage({
   return (
     <div className="settings-page">
       <h1 className="page-title">Settings</h1>
+      {error && (
+        <div className="banner-error" role="alert">
+          {error}
+        </div>
+      )}
 
       <section className="sec">
         <h2 className="sec-title">Appearance</h2>
@@ -177,6 +186,17 @@ export default function SettingsPage({
             </div>
             <button className="btn btn-pri" type="button" onClick={onSync} disabled={syncing}>
               {syncing ? 'Syncing…' : 'Sync now'}
+            </button>
+          </div>
+          <div className="s-row">
+            <div>
+              <div className="s-label">TMDB metadata</div>
+              <div className="s-hint">
+                Re-fetch posters and descriptions for movies and series (up to 60 per sync).
+              </div>
+            </div>
+            <button className="btn" type="button" onClick={onRefreshMetadata} disabled={syncing}>
+              {syncing ? 'Refreshing…' : 'Refresh metadata'}
             </button>
           </div>
           <div className="s-row">

@@ -1,22 +1,41 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildMoviesFromFlatDriveList,
   buildTmdbRequest,
   chunkRows,
   fetchAllRows,
+  FOLDER_MIME,
   parseEpisode,
   parseTitle,
   parseTrackMeta,
   pickTmdbMatch,
+  shouldLookupTmdbMovie,
+  shouldLookupTmdbSeries,
   TMDB_IMAGE_BASE,
   toMovies,
 } from '../supabase/functions/media/library.ts';
 import {
+  computeScrubPosition,
   formatDuration,
   formatNativeAudioLabel,
   formatTime,
+  getTapSkipZone,
+  initialAudioSyncState,
+  isInternalAudioPause,
+  isPlayerBuffering,
+  isTouchPointer,
+  onAudioError,
+  onAudioReady,
+  onAudioWaiting,
+  onSelectDefaultAudio,
+  onSelectSidecarAudio,
+  onTogglePlayWhileAudioBuffering,
   resolveSubtitles,
+  resolveVideoSurfaceTap,
   resumeAt,
+  shouldShowUpNextPrompt,
   srtToVtt,
+  stepVolume,
 } from '../src/playback.ts';
 import { DEFAULT_PREFERENCES, resolveTheme } from '../src/preferences.ts';
 import { buildGoogleFontsUrl, FONT_CONFIG } from '../src/typography.ts';
@@ -316,5 +335,355 @@ describe('pagination helpers', () => {
   it('chunks rows into batches and handles empty input', () => {
     expect(chunkRows([1, 2, 3, 4, 5], 2)).toEqual([[1, 2], [3, 4], [5]]);
     expect(chunkRows([], 2)).toEqual([]);
+  });
+});
+
+describe('buildMoviesFromFlatDriveList', () => {
+  const folder = (id: string, name: string, parents?: string[]) => ({
+    id,
+    name,
+    mimeType: FOLDER_MIME,
+    parents,
+  });
+  const file = (
+    id: string,
+    name: string,
+    parents: string[],
+    mimeType = 'video/mp4',
+    size = '1024',
+  ) => ({ id, name, mimeType, size, parents });
+
+  it('rebuilds a nested Movies/Series tree and ignores files outside Media', () => {
+    const allFiles = [
+      folder('root', 'Media'),
+      folder('movies', 'Movies', ['root']),
+      folder('series', 'Series', ['root']),
+
+      // Movies/harry potter/harry potter 1..3 (mixed subfolder + direct file styles)
+      folder('hp', 'harry potter', ['movies']),
+      folder('hp1_dir', 'harry potter 1', ['hp']),
+      file('hp1', 'Harry Potter 1 (2001).mp4', ['hp1_dir']),
+      file('hp1_sub', 'Harry Potter 1 (2001).en.srt', ['hp1_dir'], 'text/plain', '120'),
+      file('hp1_aud', 'Harry Potter 1 (2001).hi.m4a', ['hp1_dir'], 'video/mp4', '500'),
+      file('hp1_img', 'Harry Potter 1 (2001).jpg', ['hp1_dir'], 'image/jpeg', '300'),
+      file('hp2', 'Harry Potter 2 (2002).mp4', ['hp']),
+      file('hp3', 'Harry Potter 3 (2004).mp4', ['hp']),
+
+      // Movies/transformers/transformers 1..3
+      folder('tr', 'transformers', ['movies']),
+      file('tr1', 'Transformers 1 (2007).mp4', ['tr']),
+      file('tr2', 'Transformers 2 (2009).mp4', ['tr']),
+      file('tr3', 'Transformers 3 (2011).mp4', ['tr']),
+
+      // Standalone movie
+      file('bs', 'Battleship (2012).mp4', ['movies']),
+
+      // Series/Dark/Season 1/EP01..EP02
+      folder('dark', 'Dark', ['series']),
+      folder('dark_s1', 'Season 1', ['dark']),
+      file('d1', 'EP01.mp4', ['dark_s1']),
+      file('d2', 'EP02.mp4', ['dark_s1']),
+
+      // Series/Stranger Things/S01E01..S02E02
+      folder('st', 'Stranger Things', ['series']),
+      file('st11', 'S01E01.mp4', ['st']),
+      file('st12', 'S01E02.mp4', ['st']),
+      file('st21', 'S02E01.mp4', ['st']),
+      file('st22', 'S02E02.mp4', ['st']),
+
+      // Unrelated shared folder outside Media (must be ignored)
+      folder('other', 'OtherShared'),
+      file('junk', 'Secret (2025).mp4', ['other']),
+    ];
+
+    const rows = buildMoviesFromFlatDriveList(allFiles);
+    const byId = new Map(rows.map((r) => [r.drive_file_id, r]));
+
+    expect(byId.has('junk')).toBe(false);
+    expect(rows).toHaveLength(13);
+
+    expect(byId.get('hp1')).toMatchObject({
+      kind: 'movie',
+      folder: 'Movies',
+      collection_name: 'harry potter',
+      poster_file_id: 'hp1_img',
+      subtitle_file_id: 'hp1_sub',
+      audio_tracks: [{ id: 'hp1_aud', lang: 'hi', label: 'Hindi', mime_type: 'audio/mp4', size: 500 }],
+    });
+    expect(byId.get('hp2')).toMatchObject({ kind: 'movie', folder: 'Movies', collection_name: 'harry potter' });
+    expect(byId.get('tr1')).toMatchObject({ kind: 'movie', folder: 'Movies', collection_name: 'transformers' });
+    expect(byId.get('bs')).toMatchObject({ kind: 'movie', folder: 'Movies', collection_name: null, title: 'Battleship', year: 2012 });
+
+    expect(byId.get('d1')).toMatchObject({ kind: 'episode', folder: 'Series', series_name: 'Dark', season: 1, episode: 1 });
+    expect(byId.get('d2')).toMatchObject({ kind: 'episode', folder: 'Series', series_name: 'Dark', season: 1, episode: 2 });
+
+    expect(byId.get('st11')).toMatchObject({ kind: 'episode', folder: 'Series', series_name: 'Stranger Things', season: 1, episode: 1 });
+    expect(byId.get('st22')).toMatchObject({ kind: 'episode', folder: 'Series', series_name: 'Stranger Things', season: 2, episode: 2 });
+  });
+
+  it('prefers top-level Media when a nested subfolder is also named media', () => {
+    const allFiles = [
+      folder('root', 'Media'),
+      folder('movies', 'Movies', ['root']),
+      folder('nested_media', 'media', ['movies']),
+      file('m1', 'Dune (2021).mp4', ['movies']),
+      file('m2', 'Arrival (2016).mp4', ['nested_media']),
+    ];
+
+    const rows = buildMoviesFromFlatDriveList(allFiles);
+    expect(rows.map((r) => r.drive_file_id).sort()).toEqual(['m1', 'm2']);
+    expect(rows.find((r) => r.drive_file_id === 'm1')?.folder).toBe('Movies');
+  });
+
+  it('uses explicit rootId when multiple top-level media folders exist', () => {
+    const allFiles = [
+      folder('m_a', 'media'),
+      folder('m_b', 'Media'),
+      file('a1', 'Old (2010).mp4', ['m_a']),
+      file('b1', 'New (2024).mp4', ['m_b']),
+    ];
+
+    const rows = buildMoviesFromFlatDriveList(allFiles, 'm_b');
+    expect(rows.map((r) => r.drive_file_id)).toEqual(['b1']);
+  });
+
+  it('throws clear errors when media root is missing or ambiguous', () => {
+    expect(() => buildMoviesFromFlatDriveList([])).toThrow('No "media" folder found');
+    expect(() =>
+      buildMoviesFromFlatDriveList([folder('m_a', 'media'), folder('m_b', 'Media')]),
+    ).toThrow('Several "media" folders are shared');
+  });
+
+  it('handles cyclic parent references without looping forever', () => {
+    const allFiles = [
+      folder('root', 'Media'),
+      folder('a', 'Movies', ['root']),
+      folder('b', 'Loop', ['a']),
+      file('v1', 'Heat (1995).mp4', ['b']),
+    ];
+    // Introduce a cycle a -> b -> a
+    allFiles[1].parents = ['root', 'b'];
+
+    const rows = buildMoviesFromFlatDriveList(allFiles);
+    expect(rows.map((r) => r.drive_file_id)).toEqual(['v1']);
+  });
+});
+
+describe('sidecar audio sync state machine', () => {
+  it('pauses video when switching to sidecar audio while playing and resumes both when ready', () => {
+    const readyVideo = { ...initialAudioSyncState(), videoBuffering: false };
+    const selected = onSelectSidecarAudio(readyVideo, true);
+
+    expect(selected.pauseVideo).toBe(true);
+    expect(isPlayerBuffering(selected.state)).toBe(true);
+    expect(isInternalAudioPause(selected.state)).toBe(true);
+
+    const ready = onAudioReady(selected.state, true);
+    expect(ready.resumeBoth).toBe(true);
+    expect(ready.playAudioOnly).toBe(false);
+    expect(isPlayerBuffering(ready.state)).toBe(false);
+    expect(isInternalAudioPause(ready.state)).toBe(false);
+  });
+
+  it('does not auto-play when switching to sidecar audio while paused', () => {
+    const readyVideo = { ...initialAudioSyncState(), videoBuffering: false };
+    const selected = onSelectSidecarAudio(readyVideo, false);
+
+    expect(selected.pauseVideo).toBe(false);
+    expect(isPlayerBuffering(selected.state)).toBe(true);
+    expect(isInternalAudioPause(selected.state)).toBe(false);
+
+    const ready = onAudioReady(selected.state, true);
+    expect(ready.resumeBoth).toBe(false);
+    expect(ready.playAudioOnly).toBe(false);
+    expect(isPlayerBuffering(ready.state)).toBe(false);
+  });
+
+  it('pauses video on mid-playback audio waiting and resumes both on ready', () => {
+    const playing = { ...initialAudioSyncState(), videoBuffering: false };
+    const waiting = onAudioWaiting(playing, true);
+
+    expect(waiting.pauseVideo).toBe(true);
+    expect(isInternalAudioPause(waiting.state)).toBe(true);
+    expect(isPlayerBuffering(waiting.state)).toBe(true);
+
+    const ready = onAudioReady(waiting.state, true);
+    expect(ready.resumeBoth).toBe(true);
+    expect(isPlayerBuffering(ready.state)).toBe(false);
+  });
+
+  it('lets the user cancel and re-arm resume while audio is buffering', () => {
+    const waiting = onAudioWaiting(
+      { ...initialAudioSyncState(), videoBuffering: false },
+      true,
+    ).state;
+
+    const paused = onTogglePlayWhileAudioBuffering(waiting);
+    expect(paused.nextPlaying).toBe(false);
+    expect(paused.state.resumeAfterAudio).toBe(false);
+    expect(isInternalAudioPause(paused.state)).toBe(false);
+
+    const rearmed = onTogglePlayWhileAudioBuffering(paused.state);
+    expect(rearmed.nextPlaying).toBe(true);
+    expect(rearmed.state.resumeAfterAudio).toBe(true);
+
+    // If user stays paused when audio finishes buffering, it does not auto-resume.
+    const stayedPaused = onAudioReady(paused.state, true);
+    expect(stayedPaused.resumeBoth).toBe(false);
+    expect(stayedPaused.playAudioOnly).toBe(false);
+  });
+
+  it('clears buffering and resumes video when switching back to default or on audio error', () => {
+    const waiting = onAudioWaiting(
+      { ...initialAudioSyncState(), videoBuffering: false },
+      true,
+    ).state;
+
+    const fallbackDefault = onSelectDefaultAudio(waiting);
+    expect(fallbackDefault.resumeVideo).toBe(true);
+    expect(isPlayerBuffering(fallbackDefault.state)).toBe(false);
+
+    const err = onAudioError(waiting, false);
+    expect(err.resumeVideo).toBe(true);
+    expect(isPlayerBuffering(err.state)).toBe(false);
+  });
+
+  it('keeps buffering true until both video and audio are ready', () => {
+    const bothBuffering = {
+      videoBuffering: true,
+      audioBuffering: true,
+      resumeAfterAudio: true,
+    };
+    const audioOnlyReady = onAudioReady(bothBuffering, true);
+    expect(isPlayerBuffering(audioOnlyReady.state)).toBe(true);
+    expect(audioOnlyReady.state.videoBuffering).toBe(true);
+    expect(audioOnlyReady.state.audioBuffering).toBe(false);
+  });
+});
+
+describe('mobile touch player helpers', () => {
+  it('identifies touch and pen pointers', () => {
+    expect(isTouchPointer('touch')).toBe(true);
+    expect(isTouchPointer('pen')).toBe(true);
+    expect(isTouchPointer('mouse')).toBe(false);
+    expect(isTouchPointer(undefined)).toBe(false);
+  });
+
+  it('reveals controls on touch when hidden while playing instead of toggling play', () => {
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'touch',
+        controlsVisible: false,
+        playing: true,
+        menuOpen: false,
+      }),
+    ).toBe('show-controls');
+  });
+
+  it('hides controls on touch when visible while playing and keeps them visible when paused', () => {
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'touch',
+        controlsVisible: true,
+        playing: true,
+        menuOpen: false,
+      }),
+    ).toBe('hide-controls');
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'pen',
+        controlsVisible: true,
+        playing: false,
+        menuOpen: false,
+      }),
+    ).toBe('show-controls');
+  });
+
+  it('toggles play on mouse clicks regardless of controls visibility', () => {
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'mouse',
+        controlsVisible: false,
+        playing: true,
+        menuOpen: false,
+      }),
+    ).toBe('toggle-play');
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'mouse',
+        controlsVisible: true,
+        playing: false,
+        menuOpen: false,
+      }),
+    ).toBe('toggle-play');
+  });
+
+  it('closes menus first for both mouse and touch when a menu is open', () => {
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'mouse',
+        controlsVisible: true,
+        playing: true,
+        menuOpen: true,
+      }),
+    ).toBe('close-menus');
+    expect(
+      resolveVideoSurfaceTap({
+        pointerType: 'touch',
+        controlsVisible: true,
+        playing: false,
+        menuOpen: true,
+      }),
+    ).toBe('close-menus');
+  });
+
+  it('computes and clamps scrub position and guards invalid inputs', () => {
+    expect(computeScrubPosition(150, 100, 200, 120)).toEqual({ pct: 25, time: 30 });
+    expect(computeScrubPosition(50, 100, 200, 120)).toEqual({ pct: 0, time: 0 });
+    expect(computeScrubPosition(400, 100, 200, 120)).toEqual({ pct: 100, time: 120 });
+    expect(computeScrubPosition(150, 100, 0, 120)).toBeNull();
+    expect(computeScrubPosition(150, 100, 200, 0)).toBeNull();
+    expect(computeScrubPosition(150, 100, 200, Number.NaN)).toBeNull();
+  });
+
+  it('steps volume cleanly and handles mute boundaries', () => {
+    expect(stepVolume(0.5, false, 0.05)).toEqual({ volume: 0.55, muted: false });
+    expect(stepVolume(0.98, false, 0.05)).toEqual({ volume: 1, muted: false });
+    expect(stepVolume(0.05, false, -0.05)).toEqual({ volume: 0, muted: true });
+    expect(stepVolume(0.8, true, 0.05)).toEqual({ volume: 0.05, muted: false });
+  });
+
+  it('classifies touch double-tap skip zones', () => {
+    expect(getTapSkipZone(110, 100, 200)).toBe('left');
+    expect(getTapSkipZone(200, 100, 200)).toBe('center');
+    expect(getTapSkipZone(290, 100, 200)).toBe('right');
+    expect(getTapSkipZone(10, 0, 0)).toBe('center');
+  });
+
+  it('shows up-next overlay near the end or when ended unless dismissed', () => {
+    expect(shouldShowUpNextPrompt(100, 120, true, false, false)).toBe(false);
+    expect(shouldShowUpNextPrompt(106, 120, true, false, false)).toBe(true);
+    expect(shouldShowUpNextPrompt(106, 120, true, true, false)).toBe(false);
+    expect(shouldShowUpNextPrompt(10, 20, true, false, false)).toBe(false);
+    expect(shouldShowUpNextPrompt(20, 20, true, false, true)).toBe(true);
+    expect(shouldShowUpNextPrompt(120, 120, false, false, true)).toBe(false);
+  });
+});
+
+describe('TMDB metadata refresh predicates', () => {
+  it('re-queries checked movies only when name/kind changed or refreshMetadata is true', () => {
+    const prev = { name: 'Dune.mp4', kind: 'movie', tmdb_checked: true };
+    expect(shouldLookupTmdbMovie(undefined, { name: 'Dune.mp4', kind: 'movie' }, false)).toBe(true);
+    expect(shouldLookupTmdbMovie(prev, { name: 'Dune.mp4', kind: 'movie' }, false)).toBe(false);
+    expect(shouldLookupTmdbMovie(prev, { name: 'Dune.2021.mp4', kind: 'movie' }, false)).toBe(true);
+    expect(shouldLookupTmdbMovie(prev, { name: 'Dune.mp4', kind: 'movie' }, true)).toBe(true);
+  });
+
+  it('re-queries cached series only when refreshMetadata is true', () => {
+    const cached = new Map([['dark', { series_poster_url: 'https://img/dark.jpg' }]]);
+    const prev = { series_name: 'Dark', tmdb_checked: true };
+    expect(shouldLookupTmdbSeries('dark', cached, prev, false)).toBe(false);
+    expect(shouldLookupTmdbSeries('dark', cached, prev, true)).toBe(true);
+    expect(shouldLookupTmdbSeries('lost', cached, undefined, false)).toBe(true);
   });
 });

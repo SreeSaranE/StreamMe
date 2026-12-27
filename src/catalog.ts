@@ -231,3 +231,88 @@ export function getNextSeriesEpisode(
 
   return ordered[0];
 }
+
+export type BrowseSort = 'title' | 'recent' | 'year';
+export type BrowseFilter = 'all' | 'unwatched';
+
+function getBrowseItemLabel(item: BrowseItem): string {
+  return item.kind === 'movie' ? item.movie.title : item.name;
+}
+
+function getBrowseItemMovies(item: BrowseItem): Movie[] {
+  if (item.kind === 'movie') return [item.movie];
+  if (item.kind === 'collection') return item.movies;
+  return item.episodes;
+}
+
+export function isGroupFavorited(movies: Movie[], favorites: ReadonlySet<string>): boolean {
+  return movies.length > 0 && movies.every((m) => favorites.has(m.drive_file_id));
+}
+
+export function getMyListItems(movies: Movie[], favorites: ReadonlySet<string>): BrowseItem[] {
+  const grouped = groupBrowseItems(movies);
+  const items: BrowseItem[] = [];
+
+  for (const item of grouped) {
+    if (item.kind === 'movie') {
+      if (favorites.has(item.movie.drive_file_id)) items.push(item);
+    } else if (item.kind === 'series') {
+      if (isGroupFavorited(item.episodes, favorites)) {
+        items.push(item);
+      } else {
+        for (const ep of item.episodes) {
+          if (favorites.has(ep.drive_file_id)) items.push({ kind: 'movie', movie: ep });
+        }
+      }
+    } else {
+      if (isGroupFavorited(item.movies, favorites)) {
+        items.push(item);
+      } else {
+        for (const m of item.movies) {
+          if (favorites.has(m.drive_file_id)) items.push({ kind: 'movie', movie: m });
+        }
+      }
+    }
+  }
+
+  return items.sort((a, b) => getBrowseItemLabel(a).localeCompare(getBrowseItemLabel(b)));
+}
+
+export function filterAndSortBrowseItems(
+  items: BrowseItem[],
+  options: { sort: BrowseSort; filter: BrowseFilter; progress: Record<string, Progress> },
+): BrowseItem[] {
+  const filtered =
+    options.filter === 'unwatched'
+      ? items.filter((item) =>
+          getBrowseItemMovies(item).some((m) => !options.progress[m.drive_file_id]?.completed),
+        )
+      : [...items];
+
+  return filtered.sort((a, b) => {
+    if (options.sort === 'recent') {
+      const ta = Math.max(0, ...getBrowseItemMovies(a).map((m) => Date.parse(m.added_at) || 0));
+      const tb = Math.max(0, ...getBrowseItemMovies(b).map((m) => Date.parse(m.added_at) || 0));
+      if (ta !== tb) return tb - ta;
+    } else if (options.sort === 'year') {
+      const yearsA = getBrowseItemMovies(a)
+        .map((m) => m.year)
+        .filter((y): y is number => typeof y === 'number' && Number.isFinite(y));
+      const yearsB = getBrowseItemMovies(b)
+        .map((m) => m.year)
+        .filter((y): y is number => typeof y === 'number' && Number.isFinite(y));
+      const ya = yearsA.length ? Math.max(...yearsA) : Number.NEGATIVE_INFINITY;
+      const yb = yearsB.length ? Math.max(...yearsB) : Number.NEGATIVE_INFINITY;
+      if (ya !== yb) return yb - ya;
+    }
+    return getBrowseItemLabel(a).localeCompare(getBrowseItemLabel(b));
+  });
+}
+
+export function getRecentlyAdded(movies: Movie[], limit = 16): BrowseItem[] {
+  return filterAndSortBrowseItems(groupBrowseItems(movies), {
+    sort: 'recent',
+    filter: 'all',
+    progress: {},
+  }).slice(0, limit);
+}

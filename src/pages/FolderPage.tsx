@@ -1,5 +1,12 @@
+import { useMemo, useState } from 'react';
 import type { Movie, Progress } from '../api.ts';
-import { groupBrowseItems } from '../catalog.ts';
+import {
+  filterAndSortBrowseItems,
+  groupBrowseItems,
+  type BrowseFilter,
+  type BrowseSort,
+} from '../catalog.ts';
+import { BrowseControls } from '../components/BrowseControls.tsx';
 import { BrowseGrid } from '../components/MovieCard.tsx';
 import { Link } from '../router.tsx';
 
@@ -10,6 +17,7 @@ interface FolderPageProps {
   favorites: Set<string>;
   error: string;
   onFavorite: (movie: Movie) => void;
+  onFavoriteGroup: (movies: Movie[], label: string) => void;
 }
 
 export default function FolderPage({
@@ -19,8 +27,19 @@ export default function FolderPage({
   favorites,
   error,
   onFavorite,
+  onFavoriteGroup,
 }: FolderPageProps) {
-  const items = groupBrowseItems(movies.filter((m) => m.folder === folder));
+  const [sort, setSort] = useState<BrowseSort>('title');
+  const [filter, setFilter] = useState<BrowseFilter>('all');
+
+  const allItems = useMemo(
+    () => groupBrowseItems(movies.filter((m) => m.folder === folder)),
+    [movies, folder],
+  );
+  const items = useMemo(
+    () => filterAndSortBrowseItems(allItems, { sort, filter, progress }),
+    [allItems, sort, filter, progress],
+  );
 
   return (
     <div className="page">
@@ -29,14 +48,33 @@ export default function FolderPage({
           {error}
         </div>
       )}
-      <h1 className="page-title">{folder}</h1>
+      <div className="page-head">
+        <h1 className="page-title">{folder}</h1>
+        {allItems.length > 0 && (
+          <BrowseControls
+            sort={sort}
+            filter={filter}
+            onSortChange={setSort}
+            onFilterChange={setFilter}
+          />
+        )}
+      </div>
       {items.length ? (
         <BrowseGrid
           items={items}
           progress={progress}
           favorites={favorites}
           onFavorite={onFavorite}
+          onFavoriteGroup={onFavoriteGroup}
         />
+      ) : allItems.length > 0 ? (
+        <div className="empty-state">
+          <h2>All watched</h2>
+          <p>No unwatched videos remain in this folder.</p>
+          <button className="btn" type="button" onClick={() => setFilter('all')}>
+            Show all
+          </button>
+        </div>
       ) : (
         <div className="empty-state">
           <h2>Folder is empty</h2>

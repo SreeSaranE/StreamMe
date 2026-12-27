@@ -135,7 +135,7 @@ npm run dev
 
 1. Go to **Workers & Pages → Create → Pages → Connect to Git** and select your repo.
 2. Configure the build:
-   - **Production branch:** `develop`
+   - **Production branch:** `main`
    - **Framework preset:** `None` (or Vite)
    - **Build command:** `npm run build`
    - **Build output directory:** `dist`

@@ -3,18 +3,21 @@
 //   sync  - scans the shared "media" folder into the movies table
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import {
+  buildMoviesFromFlatDriveList,
   buildTmdbRequest,
   chunkRows,
   type DriveFile,
   fetchAllRows,
   pickTmdbMatch,
+  shouldLookupTmdbMovie,
+  shouldLookupTmdbSeries,
   type TmdbMovieResult,
-  toMovies,
   UPSERT_BATCH_SIZE,
 } from './library.ts';
 
 const MAX_TMDB_PER_SYNC = 60;
 const TMDB_BATCH_SIZE = 5;
+const MIN_FORCE_REFRESH_MS = 10_000;
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const secretKey = env('SUPABASE_SECRET_KEYS')
@@ -22,44 +25,59 @@ const secretKey = env('SUPABASE_SECRET_KEYS')
   : env('SUPABASE_SERVICE_ROLE_KEY');
 const db = createClient(env('SUPABASE_URL'), secretKey, { auth: { persistSession: false } });
 
-const FOLDER = 'application/vnd.google-apps.folder';
-let cached: { accessToken: string; expiresAt: number } | null = null;
+let cached: { accessToken: string; expiresAt: number; fetchedAt: number } | null = null;
+let pendingToken: Promise<{ accessToken: string; expiresAt: number }> | null = null;
 
 const b64url = (data: Uint8Array | string) => {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-async function driveToken() {
-  if (cached && cached.expiresAt - Date.now() > 10 * 60_000) return cached;
-  const sa = JSON.parse(env('GOOGLE_SERVICE_ACCOUNT'));
-  const der = Uint8Array.from(
-    atob(sa.private_key.replace(/-----[^-]+-----|\s/g, '')),
-    (c) => c.charCodeAt(0),
-  );
-  const key = await crypto.subtle.importKey(
-    'pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'],
-  );
-  const now = Math.floor(Date.now() / 1000);
-  const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64url(JSON.stringify({
-    iss: sa.client_email,
-    scope: 'https://www.googleapis.com/auth/drive.readonly',
-    aud: 'https://oauth2.googleapis.com/token',
-    iat: now,
-    exp: now + 3600,
-  }))}`;
-  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion: `${unsigned}.${b64url(new Uint8Array(sig))}`,
-    }),
+async function driveToken(force = false): Promise<{ accessToken: string; expiresAt: number }> {
+  const nowMs = Date.now();
+  if (cached && !force && cached.expiresAt - nowMs > 10 * 60_000) {
+    return { accessToken: cached.accessToken, expiresAt: cached.expiresAt };
+  }
+  if (cached && force && nowMs - cached.fetchedAt < MIN_FORCE_REFRESH_MS) {
+    return { accessToken: cached.accessToken, expiresAt: cached.expiresAt };
+  }
+  if (pendingToken) return pendingToken;
+
+  pendingToken = (async () => {
+    const sa = JSON.parse(env('GOOGLE_SERVICE_ACCOUNT'));
+    const der = Uint8Array.from(
+      atob(sa.private_key.replace(/-----[^-]+-----|\s/g, '')),
+      (c) => c.charCodeAt(0),
+    );
+    const key = await crypto.subtle.importKey(
+      'pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'],
+    );
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64url(JSON.stringify({
+      iss: sa.client_email,
+      scope: 'https://www.googleapis.com/auth/drive.readonly',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    }))}`;
+    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion: `${unsigned}.${b64url(new Uint8Array(sig))}`,
+      }),
+    });
+    if (!res.ok) throw new Error(`Google token request failed: ${await res.text()}`);
+    const body = await res.json();
+    const fetchedAt = Date.now();
+    cached = { accessToken: body.access_token, expiresAt: fetchedAt + body.expires_in * 1000, fetchedAt };
+    return { accessToken: cached.accessToken, expiresAt: cached.expiresAt };
+  })().finally(() => {
+    pendingToken = null;
   });
-  if (!res.ok) throw new Error(`Google token request failed: ${await res.text()}`);
-  const body = await res.json();
-  cached = { accessToken: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 };
-  return cached;
+
+  return pendingToken;
 }
 
 async function list(q: string, token: string): Promise<DriveFile[]> {
@@ -69,7 +87,7 @@ async function list(q: string, token: string): Promise<DriveFile[]> {
     const params = new URLSearchParams({
       q,
       pageSize: '1000',
-      fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,videoMediaMetadata(durationMillis))',
+      fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,videoMediaMetadata(durationMillis))',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
       ...(pageToken && { pageToken }),
@@ -116,36 +134,13 @@ async function fetchTmdb(
   return pickTmdbMatch(results, year);
 }
 
-async function sync() {
+async function sync(refreshMetadata = false) {
   const { accessToken } = await driveToken();
-  let root = env('DRIVE_FOLDER_ID');
-  if (!root) {
-    const found = await list(`name = 'media' and mimeType = '${FOLDER}' and trashed = false`, accessToken);
-    if (found.length !== 1) {
-      throw new Error(found.length
-        ? 'Several "media" folders are shared with the service account. Set DRIVE_FOLDER_ID.'
-        : 'No "media" folder found. Share it with the service account email.');
-    }
-    root = found[0].id;
-  }
-
-  const rows: ReturnType<typeof toMovies> = [];
-  const queue: Array<{ id: string; folder: string; subpath: string[] }> = [
-    { id: root, folder: '', subpath: [] },
-  ];
-  const seen = new Set<string>();
-  while (queue.length) {
-    const { id, folder, subpath } = queue.shift()!;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const children = await list(`'${id}' in parents and trashed = false`, accessToken);
-    rows.push(...toMovies(children, folder, subpath));
-    for (const c of children) {
-      if (c.mimeType === FOLDER) {
-        if (!folder) queue.push({ id: c.id, folder: c.name, subpath: [] });
-        else queue.push({ id: c.id, folder, subpath: [...subpath, c.name] });
-      }
-    }
+  const allFiles = await list('trashed = false', accessToken);
+  const rows = buildMoviesFromFlatDriveList(allFiles, env('DRIVE_FOLDER_ID').trim() || undefined);
+  const tmdbToken = (env('TMDB_TOKEN') || env('TMDB_API_KEY')).trim();
+  if (refreshMetadata && !tmdbToken) {
+    throw new Error('TMDB metadata refresh requires TMDB_TOKEN to be configured.');
   }
 
   // Written only after the whole scan succeeded. Missing files are hidden, not
@@ -187,8 +182,6 @@ async function sync() {
       }
     }
 
-    const tmdbToken = (env('TMDB_TOKEN') || env('TMDB_API_KEY')).trim();
-
     const enriched = rows.map((r) => {
       const prev = existing.get(r.drive_file_id);
       const cachedSeries =
@@ -201,7 +194,7 @@ async function sync() {
         overview: prev?.overview ?? null,
         series_poster_url: prev?.series_poster_url ?? cachedSeries?.series_poster_url ?? null,
         series_overview: prev?.series_overview ?? cachedSeries?.series_overview ?? null,
-        tmdb_checked: Boolean(prev?.tmdb_checked || cachedSeries),
+        tmdb_checked: refreshMetadata ? false : Boolean(prev?.tmdb_checked || cachedSeries),
         available: true,
         synced_at: syncedAt,
       };
@@ -211,8 +204,7 @@ async function sync() {
       const pendingMovies = enriched
         .filter((r) => {
           if (r.kind !== 'movie') return false;
-          const prev = existing.get(r.drive_file_id);
-          return !prev || !prev.tmdb_checked || prev.name !== r.name || prev.kind !== r.kind;
+          return shouldLookupTmdbMovie(existing.get(r.drive_file_id), r, refreshMetadata);
         })
         .slice(0, MAX_TMDB_PER_SYNC);
 
@@ -237,8 +229,7 @@ async function sync() {
         if (row.kind !== 'episode' || !row.series_name) continue;
         const key = row.series_name.trim().toLowerCase();
         const prev = existing.get(row.drive_file_id);
-        const alreadyChecked = existingSeries.has(key) || Boolean(prev?.tmdb_checked && prev.series_name?.trim().toLowerCase() === key);
-        if (alreadyChecked) continue;
+        if (!shouldLookupTmdbSeries(key, existingSeries, prev, refreshMetadata)) continue;
         const group = pendingSeriesMap.get(key) ?? {
           title: row.series_name.trim(),
           year: row.year,
@@ -303,9 +294,9 @@ Deno.serve(async (req) => {
     if (error) throw error;
     if (!allowed) return reply({ error: 'This account is not authorized' }, 403);
 
-    const { action } = await req.json();
-    if (action === 'token') return reply(await driveToken());
-    if (action === 'sync') return reply({ count: await sync() });
+    const { action, force, refreshMetadata } = await req.json();
+    if (action === 'token') return reply(await driveToken(Boolean(force)));
+    if (action === 'sync') return reply({ count: await sync(Boolean(refreshMetadata)) });
     return reply({ error: 'Unknown action' }, 400);
   } catch (e) {
     console.error(e);

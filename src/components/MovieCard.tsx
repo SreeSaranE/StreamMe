@@ -4,6 +4,7 @@ import {
   formatEpisodeCode,
   formatYearRange,
   isEpisode,
+  isGroupFavorited,
   type BrowseItem,
   type CollectionItem,
   type SeriesItem,
@@ -97,7 +98,15 @@ function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps) {
   );
 }
 
-function CollectionCard({ item }: { item: CollectionItem }) {
+function CollectionCard({
+  item,
+  liked,
+  onFavoriteGroup,
+}: {
+  item: CollectionItem;
+  liked: boolean;
+  onFavoriteGroup?: (movies: Movie[], label: string) => void;
+}) {
   const count = item.movies.length;
   const countLabel = `${count} movie${count === 1 ? '' : 's'}`;
   const span = formatYearRange(item.movies);
@@ -114,6 +123,17 @@ function CollectionCard({ item }: { item: CollectionItem }) {
           <Poster movie={item.posterMovie} fallbackTitle={item.name} />
           <span className="card-badge">{countLabel}</span>
         </Link>
+        {onFavoriteGroup && (
+          <button
+            className={liked ? 'card-fav liked' : 'card-fav'}
+            type="button"
+            aria-pressed={liked}
+            aria-label={liked ? `Remove ${item.name} from My List` : `Add ${item.name} to My List`}
+            onClick={() => onFavoriteGroup(item.movies, item.name)}
+          >
+            <Icon name={liked ? 'heartFill' : 'heart'} size={14} />
+          </button>
+        )}
       </div>
       <div className="card-info">
         <div className="card-title">{item.name}</div>
@@ -123,7 +143,15 @@ function CollectionCard({ item }: { item: CollectionItem }) {
   );
 }
 
-function SeriesCard({ item }: { item: SeriesItem }) {
+function SeriesCard({
+  item,
+  liked,
+  onFavoriteGroup,
+}: {
+  item: SeriesItem;
+  liked: boolean;
+  onFavoriteGroup?: (movies: Movie[], label: string) => void;
+}) {
   const sCount = item.seasons.length;
   const eCount = item.episodes.length;
   const epLabel = `${eCount} ep`;
@@ -144,6 +172,17 @@ function SeriesCard({ item }: { item: SeriesItem }) {
           <Poster movie={item.posterMovie} fallbackTitle={item.name} />
           <span className="card-badge">{badge}</span>
         </Link>
+        {onFavoriteGroup && (
+          <button
+            className={liked ? 'card-fav liked' : 'card-fav'}
+            type="button"
+            aria-pressed={liked}
+            aria-label={liked ? `Remove ${item.name} from My List` : `Add ${item.name} to My List`}
+            onClick={() => onFavoriteGroup(item.episodes, item.name)}
+          >
+            <Icon name={liked ? 'heartFill' : 'heart'} size={14} />
+          </button>
+        )}
       </div>
       <div className="card-info">
         <div className="card-title">{item.name}</div>
@@ -158,12 +197,27 @@ function renderBrowseItem(
   progress: Record<string, Progress>,
   favorites: Set<string>,
   onFavorite: (movie: Movie) => void,
+  onFavoriteGroup?: (movies: Movie[], label: string) => void,
 ) {
   if (item.kind === 'collection') {
-    return <CollectionCard key={`collection:${item.name}`} item={item} />;
+    return (
+      <CollectionCard
+        key={`collection:${item.name}`}
+        item={item}
+        liked={isGroupFavorited(item.movies, favorites)}
+        onFavoriteGroup={onFavoriteGroup}
+      />
+    );
   }
   if (item.kind === 'series') {
-    return <SeriesCard key={`series:${item.name}`} item={item} />;
+    return (
+      <SeriesCard
+        key={`series:${item.name}`}
+        item={item}
+        liked={isGroupFavorited(item.episodes, favorites)}
+        onFavoriteGroup={onFavoriteGroup}
+      />
+    );
   }
   const m = item.movie;
   return (
@@ -234,15 +288,25 @@ interface BrowseRowProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   onFavorite: (movie: Movie) => void;
+  onFavoriteGroup?: (movies: Movie[], label: string) => void;
 }
 
-export function BrowseRow({ title, items, progress, favorites, onFavorite }: BrowseRowProps) {
+export function BrowseRow({
+  title,
+  items,
+  progress,
+  favorites,
+  onFavorite,
+  onFavoriteGroup,
+}: BrowseRowProps) {
   if (!items.length) return null;
   return (
     <section className="row-sec">
       <h2>{title}</h2>
       <div className="row-track">
-        {items.map((item) => renderBrowseItem(item, progress, favorites, onFavorite))}
+        {items.map((item) =>
+          renderBrowseItem(item, progress, favorites, onFavorite, onFavoriteGroup),
+        )}
       </div>
     </section>
   );
@@ -253,12 +317,21 @@ interface BrowseGridProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   onFavorite: (movie: Movie) => void;
+  onFavoriteGroup?: (movies: Movie[], label: string) => void;
 }
 
-export function BrowseGrid({ items, progress, favorites, onFavorite }: BrowseGridProps) {
+export function BrowseGrid({
+  items,
+  progress,
+  favorites,
+  onFavorite,
+  onFavoriteGroup,
+}: BrowseGridProps) {
   return (
     <div className="grid">
-      {items.map((item) => renderBrowseItem(item, progress, favorites, onFavorite))}
+      {items.map((item) =>
+        renderBrowseItem(item, progress, favorites, onFavorite, onFavoriteGroup),
+      )}
     </div>
   );
 }

@@ -1,5 +1,10 @@
 import type { Movie, Progress } from '../api.ts';
-import { formatYearRange, isEpisode, sortMoviesChronologically } from '../catalog.ts';
+import {
+  formatYearRange,
+  isEpisode,
+  isGroupFavorited,
+  sortMoviesChronologically,
+} from '../catalog.ts';
 import { MovieGrid } from '../components/MovieCard.tsx';
 import { Link } from '../router.tsx';
 
@@ -10,6 +15,7 @@ interface CollectionPageProps {
   favorites: Set<string>;
   error: string;
   onFavorite: (movie: Movie) => void;
+  onFavoriteGroup: (movies: Movie[], label: string) => void;
 }
 
 export default function CollectionPage({
@@ -19,6 +25,7 @@ export default function CollectionPage({
   favorites,
   error,
   onFavorite,
+  onFavoriteGroup,
 }: CollectionPageProps) {
   const key = collection.trim().toLowerCase();
   const list = sortMoviesChronologically(
@@ -29,6 +36,7 @@ export default function CollectionPage({
   const meta = list.length
     ? [span, `${list.length} movie${list.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
     : '';
+  const collectionLiked = isGroupFavorited(list, favorites);
 
   return (
     <div className="page">
@@ -37,8 +45,22 @@ export default function CollectionPage({
           {error}
         </div>
       )}
-      <h1 className="page-title">{title}</h1>
-      {meta && <p className="collection-meta">{meta}</p>}
+      <div className="page-head">
+        <div>
+          <h1 className="page-title">{title}</h1>
+          {meta && <p className="collection-meta">{meta}</p>}
+        </div>
+        {list.length > 0 && (
+          <button
+            className={collectionLiked ? 'btn btn-pri' : 'btn'}
+            type="button"
+            aria-pressed={collectionLiked}
+            onClick={() => onFavoriteGroup(list, title)}
+          >
+            {collectionLiked ? 'In My List' : 'My List'}
+          </button>
+        )}
+      </div>
       {list.length ? (
         <MovieGrid
           list={list}

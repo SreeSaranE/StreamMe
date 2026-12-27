@@ -18,6 +18,7 @@ type IconName =
   | 'mute'
   | 'rewind'
   | 'forward'
+  | 'skipNext'
   | 'cc'
   | 'expand'
   | 'minimize'
@@ -97,6 +98,12 @@ const PATHS: Record<IconName, ReactNode> = {
     <>
       <path d="m13 5 9 7-9 7V5Z" />
       <path d="m2 5 9 7-9 7V5Z" />
+    </>
+  ),
+  skipNext: (
+    <>
+      <polygon points="5 4 15 12 5 20 5 4" fill="currentColor" stroke="none" />
+      <line x1="19" y1="5" x2="19" y2="19" strokeWidth="2" />
     </>
   ),
   cc: (

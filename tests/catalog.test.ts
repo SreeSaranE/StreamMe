@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import type { Movie, Progress } from '../src/api.ts';
 import {
+  filterAndSortBrowseItems,
   formatEpisodeCode,
   formatYearRange,
   getContinueWatching,
+  getMyListItems,
   getNextSeriesEpisode,
+  getRecentlyAdded,
   getUpNext,
   groupBrowseItems,
+  isGroupFavorited,
   sortEpisodes,
   sortMoviesChronologically,
 } from '../src/catalog.ts';
@@ -148,5 +152,64 @@ describe('catalog helpers', () => {
       e1: makeProgress('e1', '2026-01-01T01:00:00Z', true),
       e3: makeProgress('e3', '2026-01-01T02:00:00Z', false),
     })?.drive_file_id).toBe('e3');
+  });
+
+  it('checks group favorites and builds collapsed My List items', () => {
+    const solo = makeMovie({ drive_file_id: 'solo', title: 'Arrival' });
+    const e1 = makeMovie({ drive_file_id: 'e1', title: 'Ep 1', kind: 'episode', series_name: 'Dark', season: 1, episode: 1 });
+    const e2 = makeMovie({ drive_file_id: 'e2', title: 'Ep 2', kind: 'episode', series_name: 'Dark', season: 1, episode: 2 });
+    const c1 = makeMovie({ drive_file_id: 'c1', title: 'Dune 1', year: 2021, collection_name: 'Dune' });
+    const c2 = makeMovie({ drive_file_id: 'c2', title: 'Dune 2', year: 2024, collection_name: 'Dune' });
+    const s1 = makeMovie({ drive_file_id: 's1', title: 'Ep A', kind: 'episode', series_name: 'Severance', season: 1, episode: 1 });
+    const s2 = makeMovie({ drive_file_id: 's2', title: 'Ep B', kind: 'episode', series_name: 'Severance', season: 1, episode: 2 });
+    const all = [solo, e1, e2, c1, c2, s1, s2];
+
+    expect(isGroupFavorited([], new Set())).toBe(false);
+    expect(isGroupFavorited([e1, e2], new Set(['e1']))).toBe(false);
+    expect(isGroupFavorited([e1, e2], new Set(['e1', 'e2']))).toBe(true);
+
+    const favs = new Set(['solo', 'e1', 'e2', 'c1', 'c2', 's2']);
+    const list = getMyListItems(all, favs);
+    expect(
+      list.map((i) => (i.kind === 'movie' ? `movie:${i.movie.drive_file_id}` : `${i.kind}:${i.name}`)),
+    ).toEqual(['movie:solo', 'series:Dark', 'collection:Dune', 'movie:s2']);
+
+    // Partial collection falls back to individual movie entry.
+    const partialCol = getMyListItems([c1, c2], new Set(['c2']));
+    expect(partialCol.map((i) => (i.kind === 'movie' ? i.movie.drive_file_id : i.name))).toEqual(['c2']);
+  });
+
+  it('filters unwatched and sorts browse items by title, recent, and year', () => {
+    const mA = makeMovie({ drive_file_id: 'a', title: 'Alpha', year: 2010, added_at: '2026-01-01T00:00:00Z' });
+    const mB = makeMovie({ drive_file_id: 'b', title: 'Beta', year: 2024, added_at: '2026-03-01T00:00:00Z' });
+    const mC = makeMovie({ drive_file_id: 'c', title: 'Gamma', year: null, added_at: '2026-02-01T00:00:00Z' });
+    const grouped = groupBrowseItems([mA, mB, mC]);
+    const progress = { b: makeProgress('b', '2026-03-02T00:00:00Z', true) };
+
+    expect(
+      filterAndSortBrowseItems(grouped, { sort: 'title', filter: 'all', progress }).map((i) =>
+        i.kind === 'movie' ? i.movie.drive_file_id : i.name,
+      ),
+    ).toEqual(['a', 'b', 'c']);
+    expect(
+      filterAndSortBrowseItems(grouped, { sort: 'recent', filter: 'all', progress }).map((i) =>
+        i.kind === 'movie' ? i.movie.drive_file_id : i.name,
+      ),
+    ).toEqual(['b', 'c', 'a']);
+    expect(
+      filterAndSortBrowseItems(grouped, { sort: 'year', filter: 'all', progress }).map((i) =>
+        i.kind === 'movie' ? i.movie.drive_file_id : i.name,
+      ),
+    ).toEqual(['b', 'a', 'c']);
+    expect(
+      filterAndSortBrowseItems(grouped, { sort: 'recent', filter: 'unwatched', progress }).map((i) =>
+        i.kind === 'movie' ? i.movie.drive_file_id : i.name,
+      ),
+    ).toEqual(['c', 'a']);
+    expect(
+      getRecentlyAdded([mA, mB, mC], 2).map((i) =>
+        i.kind === 'movie' ? i.movie.drive_file_id : i.name,
+      ),
+    ).toEqual(['b', 'c']);
   });
 });

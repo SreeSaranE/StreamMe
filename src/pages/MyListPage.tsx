@@ -1,5 +1,6 @@
 import type { Movie, Progress } from '../api.ts';
-import { MovieGrid } from '../components/MovieCard.tsx';
+import { getMyListItems } from '../catalog.ts';
+import { BrowseGrid } from '../components/MovieCard.tsx';
 import { Link } from '../router.tsx';
 
 interface MyListPageProps {
@@ -8,6 +9,7 @@ interface MyListPageProps {
   favorites: Set<string>;
   error: string;
   onFavorite: (movie: Movie) => void;
+  onFavoriteGroup: (movies: Movie[], label: string) => void;
 }
 
 export default function MyListPage({
@@ -16,8 +18,9 @@ export default function MyListPage({
   favorites,
   error,
   onFavorite,
+  onFavoriteGroup,
 }: MyListPageProps) {
-  const list = movies.filter((m) => favorites.has(m.drive_file_id));
+  const items = getMyListItems(movies, favorites);
 
   return (
     <div className="page">
@@ -27,17 +30,18 @@ export default function MyListPage({
         </div>
       )}
       <h1 className="page-title">My List</h1>
-      {list.length ? (
-        <MovieGrid
-          list={list}
+      {items.length ? (
+        <BrowseGrid
+          items={items}
           progress={progress}
           favorites={favorites}
           onFavorite={onFavorite}
+          onFavoriteGroup={onFavoriteGroup}
         />
       ) : (
         <div className="empty-state">
           <h2>Your list is empty</h2>
-          <p>Save movies with the heart button to find them here.</p>
+          <p>Save movies, series, or collections with the heart button to find them here.</p>
           <Link to="/" className="btn">
             Back to Home
           </Link>
