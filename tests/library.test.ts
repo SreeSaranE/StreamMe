@@ -9,6 +9,8 @@ import {
   parseTitle,
   parseTrackMeta,
   pickTmdbMatch,
+  shouldLookupTmdbMovie,
+  shouldLookupTmdbSeries,
   TMDB_IMAGE_BASE,
   toMovies,
 } from '../supabase/functions/media/library.ts';
@@ -665,5 +667,23 @@ describe('mobile touch player helpers', () => {
     expect(shouldShowUpNextPrompt(10, 20, true, false, false)).toBe(false);
     expect(shouldShowUpNextPrompt(20, 20, true, false, true)).toBe(true);
     expect(shouldShowUpNextPrompt(120, 120, false, false, true)).toBe(false);
+  });
+});
+
+describe('TMDB metadata refresh predicates', () => {
+  it('re-queries checked movies only when name/kind changed or refreshMetadata is true', () => {
+    const prev = { name: 'Dune.mp4', kind: 'movie', tmdb_checked: true };
+    expect(shouldLookupTmdbMovie(undefined, { name: 'Dune.mp4', kind: 'movie' }, false)).toBe(true);
+    expect(shouldLookupTmdbMovie(prev, { name: 'Dune.mp4', kind: 'movie' }, false)).toBe(false);
+    expect(shouldLookupTmdbMovie(prev, { name: 'Dune.2021.mp4', kind: 'movie' }, false)).toBe(true);
+    expect(shouldLookupTmdbMovie(prev, { name: 'Dune.mp4', kind: 'movie' }, true)).toBe(true);
+  });
+
+  it('re-queries cached series only when refreshMetadata is true', () => {
+    const cached = new Map([['dark', { series_poster_url: 'https://img/dark.jpg' }]]);
+    const prev = { series_name: 'Dark', tmdb_checked: true };
+    expect(shouldLookupTmdbSeries('dark', cached, prev, false)).toBe(false);
+    expect(shouldLookupTmdbSeries('dark', cached, prev, true)).toBe(true);
+    expect(shouldLookupTmdbSeries('lost', cached, undefined, false)).toBe(true);
   });
 });

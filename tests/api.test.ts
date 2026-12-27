@@ -306,3 +306,23 @@ describe('saveProgress', () => {
     await expect(saveProgress(sampleRow, { keepalive: true })).rejects.toBeInstanceOf(ApiError);
   });
 });
+
+describe('syncLibrary', () => {
+  beforeEach(() => {
+    vi.resetModules();
+    invokeMock.mockReset();
+    invokeMock.mockResolvedValue({ data: { count: 5 }, error: null });
+  });
+
+  it('sends standard sync payload by default and refreshMetadata when requested', async () => {
+    const { syncLibrary } = await import('../src/api.ts');
+
+    await syncLibrary();
+    expect(invokeMock).toHaveBeenNthCalledWith(1, 'media', { body: { action: 'sync' } });
+
+    await syncLibrary({ refreshMetadata: true });
+    expect(invokeMock).toHaveBeenNthCalledWith(2, 'media', {
+      body: { action: 'sync', refreshMetadata: true },
+    });
+  });
+});

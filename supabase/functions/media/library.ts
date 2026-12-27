@@ -203,7 +203,7 @@ export function parseTitle(name: string): { title: string; year: number | null }
   return { title: s || name, year };
 }
 
-export interface ParsedEpisode {
+interface ParsedEpisode {
   series_name: string;
   year: number | null;
   season: number;
@@ -487,6 +487,26 @@ export function pickTmdbMatch(
     poster_url: match.poster_path ? `${TMDB_IMAGE_BASE}${match.poster_path}` : null,
     overview: match.overview?.trim() || null,
   };
+}
+
+export function shouldLookupTmdbMovie(
+  prev: { name: string; kind: string; tmdb_checked: boolean } | undefined,
+  row: { name: string; kind: string },
+  refreshMetadata = false,
+): boolean {
+  if (refreshMetadata) return true;
+  return !prev || !prev.tmdb_checked || prev.name !== row.name || prev.kind !== row.kind;
+}
+
+export function shouldLookupTmdbSeries(
+  seriesKey: string,
+  existingSeries: ReadonlyMap<string, unknown>,
+  prev: { series_name: string | null; tmdb_checked: boolean } | undefined,
+  refreshMetadata = false,
+): boolean {
+  if (refreshMetadata) return true;
+  if (existingSeries.has(seriesKey)) return false;
+  return !prev?.tmdb_checked || prev.series_name?.trim().toLowerCase() !== seriesKey;
 }
 
 const PAGE_SIZE = 1000;

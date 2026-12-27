@@ -203,15 +203,15 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
   }, []);
 
   const sync = useCallback(
-    async (showToast = true) => {
+    async (showToast = true, refreshMetadata = false) => {
       if (syncingRef.current) return;
       syncingRef.current = true;
       setSyncing(true);
       setError('');
       try {
-        await syncLibrary();
+        await syncLibrary({ refreshMetadata });
         await load();
-        if (showToast) notify('Library synced');
+        if (showToast) notify(refreshMetadata ? 'Metadata refreshed' : 'Library synced');
       } catch (e) {
         setError((e as Error).message);
       } finally {
@@ -525,9 +525,11 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           prefs={prefs}
           movies={movies}
           syncing={syncing}
+          error={error}
           userEmail={userEmail}
           onUpdatePrefs={onUpdatePrefs}
           onSync={() => sync(true)}
+          onRefreshMetadata={() => sync(true, true)}
           onSignOut={signOut}
         />
       );

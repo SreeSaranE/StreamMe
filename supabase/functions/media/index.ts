@@ -9,6 +9,8 @@ import {
   type DriveFile,
   fetchAllRows,
   pickTmdbMatch,
+  shouldLookupTmdbMovie,
+  shouldLookupTmdbSeries,
   type TmdbMovieResult,
   UPSERT_BATCH_SIZE,
 } from './library.ts';
@@ -132,10 +134,14 @@ async function fetchTmdb(
   return pickTmdbMatch(results, year);
 }
 
-async function sync() {
+async function sync(refreshMetadata = false) {
   const { accessToken } = await driveToken();
   const allFiles = await list('trashed = false', accessToken);
   const rows = buildMoviesFromFlatDriveList(allFiles, env('DRIVE_FOLDER_ID').trim() || undefined);
+  const tmdbToken = (env('TMDB_TOKEN') || env('TMDB_API_KEY')).trim();
+  if (refreshMetadata && !tmdbToken) {
+    throw new Error('TMDB metadata refresh requires TMDB_TOKEN to be configured.');
+  }
 
   // Written only after the whole scan succeeded. Missing files are hidden, not
   // deleted, so history and favorites survive.
@@ -176,8 +182,6 @@ async function sync() {
       }
     }
 
-    const tmdbToken = (env('TMDB_TOKEN') || env('TMDB_API_KEY')).trim();
-
     const enriched = rows.map((r) => {
       const prev = existing.get(r.drive_file_id);
       const cachedSeries =
@@ -190,7 +194,7 @@ async function sync() {
         overview: prev?.overview ?? null,
         series_poster_url: prev?.series_poster_url ?? cachedSeries?.series_poster_url ?? null,
         series_overview: prev?.series_overview ?? cachedSeries?.series_overview ?? null,
-        tmdb_checked: Boolean(prev?.tmdb_checked || cachedSeries),
+        tmdb_checked: refreshMetadata ? false : Boolean(prev?.tmdb_checked || cachedSeries),
         available: true,
         synced_at: syncedAt,
       };
@@ -200,8 +204,7 @@ async function sync() {
       const pendingMovies = enriched
         .filter((r) => {
           if (r.kind !== 'movie') return false;
-          const prev = existing.get(r.drive_file_id);
-          return !prev || !prev.tmdb_checked || prev.name !== r.name || prev.kind !== r.kind;
+          return shouldLookupTmdbMovie(existing.get(r.drive_file_id), r, refreshMetadata);
         })
         .slice(0, MAX_TMDB_PER_SYNC);
 
@@ -226,8 +229,7 @@ async function sync() {
         if (row.kind !== 'episode' || !row.series_name) continue;
         const key = row.series_name.trim().toLowerCase();
         const prev = existing.get(row.drive_file_id);
-        const alreadyChecked = existingSeries.has(key) || Boolean(prev?.tmdb_checked && prev.series_name?.trim().toLowerCase() === key);
-        if (alreadyChecked) continue;
+        if (!shouldLookupTmdbSeries(key, existingSeries, prev, refreshMetadata)) continue;
         const group = pendingSeriesMap.get(key) ?? {
           title: row.series_name.trim(),
           year: row.year,
@@ -292,9 +294,9 @@ Deno.serve(async (req) => {
     if (error) throw error;
     if (!allowed) return reply({ error: 'This account is not authorized' }, 403);
 
-    const { action, force } = await req.json();
+    const { action, force, refreshMetadata } = await req.json();
     if (action === 'token') return reply(await driveToken(Boolean(force)));
-    if (action === 'sync') return reply({ count: await sync() });
+    if (action === 'sync') return reply({ count: await sync(Boolean(refreshMetadata)) });
     return reply({ error: 'Unknown action' }, 400);
   } catch (e) {
     console.error(e);

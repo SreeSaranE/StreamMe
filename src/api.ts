@@ -93,7 +93,11 @@ export async function fetchAllRows<T>(
   return rows;
 }
 
-export const syncLibrary = () => media<{ count: number }>('sync');
+export const syncLibrary = (options?: { refreshMetadata?: boolean }) =>
+  media<{ count: number }>(
+    'sync',
+    options?.refreshMetadata ? { refreshMetadata: true } : undefined,
+  );
 
 let token: { value: string; expiresAt: number } | null = null;
 let pending: Promise<{ value: string; expiresAt: number }> | null = null;
