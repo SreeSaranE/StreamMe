@@ -3,13 +3,13 @@
 //   sync  - scans the shared "media" folder into the movies table
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import {
+  buildMoviesFromFlatDriveList,
   buildTmdbRequest,
   chunkRows,
   type DriveFile,
   fetchAllRows,
   pickTmdbMatch,
   type TmdbMovieResult,
-  toMovies,
   UPSERT_BATCH_SIZE,
 } from './library.ts';
 
@@ -22,7 +22,6 @@ const secretKey = env('SUPABASE_SECRET_KEYS')
   : env('SUPABASE_SERVICE_ROLE_KEY');
 const db = createClient(env('SUPABASE_URL'), secretKey, { auth: { persistSession: false } });
 
-const FOLDER = 'application/vnd.google-apps.folder';
 let cached: { accessToken: string; expiresAt: number } | null = null;
 
 const b64url = (data: Uint8Array | string) => {
@@ -69,7 +68,7 @@ async function list(q: string, token: string): Promise<DriveFile[]> {
     const params = new URLSearchParams({
       q,
       pageSize: '1000',
-      fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,videoMediaMetadata(durationMillis))',
+      fields: 'nextPageToken,files(id,name,mimeType,size,modifiedTime,parents,videoMediaMetadata(durationMillis))',
       supportsAllDrives: 'true',
       includeItemsFromAllDrives: 'true',
       ...(pageToken && { pageToken }),
@@ -118,35 +117,8 @@ async function fetchTmdb(
 
 async function sync() {
   const { accessToken } = await driveToken();
-  let root = env('DRIVE_FOLDER_ID');
-  if (!root) {
-    const found = await list(`name = 'media' and mimeType = '${FOLDER}' and trashed = false`, accessToken);
-    if (found.length !== 1) {
-      throw new Error(found.length
-        ? 'Several "media" folders are shared with the service account. Set DRIVE_FOLDER_ID.'
-        : 'No "media" folder found. Share it with the service account email.');
-    }
-    root = found[0].id;
-  }
-
-  const rows: ReturnType<typeof toMovies> = [];
-  const queue: Array<{ id: string; folder: string; subpath: string[] }> = [
-    { id: root, folder: '', subpath: [] },
-  ];
-  const seen = new Set<string>();
-  while (queue.length) {
-    const { id, folder, subpath } = queue.shift()!;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const children = await list(`'${id}' in parents and trashed = false`, accessToken);
-    rows.push(...toMovies(children, folder, subpath));
-    for (const c of children) {
-      if (c.mimeType === FOLDER) {
-        if (!folder) queue.push({ id: c.id, folder: c.name, subpath: [] });
-        else queue.push({ id: c.id, folder, subpath: [...subpath, c.name] });
-      }
-    }
-  }
+  const allFiles = await list('trashed = false', accessToken);
+  const rows = buildMoviesFromFlatDriveList(allFiles, env('DRIVE_FOLDER_ID').trim() || undefined);
 
   // Written only after the whole scan succeeded. Missing files are hidden, not
   // deleted, so history and favorites survive.
