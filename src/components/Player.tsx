@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } fr
 import {
   driveUrl,
   posterSrc,
-  supabase,
+  saveProgress,
   type AudioTrackOption,
   type Movie,
   type Progress,
@@ -98,6 +98,7 @@ export default function Player({
   const lastSubIdRef = useRef<string | null>(null);
   const hideTimerRef = useRef<number | undefined>(undefined);
   const syncStateRef = useRef<AudioSyncState>(initialAudioSyncState());
+  const mountedRef = useRef(true);
 
   const availableSubtitles = useMemo(() => resolveSubtitles(movie), [movie]);
   const sidecarAudioTracks = useMemo(() => movie.audio_tracks ?? [], [movie.audio_tracks]);
@@ -122,6 +123,7 @@ export default function Player({
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [hoverTip, setHoverTip] = useState<{ pct: number; time: number } | null>(null);
   const [error, setError] = useState('');
+  const [saveError, setSaveError] = useState('');
 
   const audioChoices = useMemo<AudioChoice[]>(() => {
     const choices: AudioChoice[] = [];
@@ -199,6 +201,7 @@ export default function Player({
     const initialSub = prefs.autoSubtitles && availableSubtitles[0] ? availableSubtitles[0].id : null;
     lastSubIdRef.current = availableSubtitles[0]?.id ?? null;
     setError('');
+    setSaveError('');
     setSubtitleUrl('');
     setSelectedSubId(initialSub);
     setNativeAudioTracks([]);
@@ -220,8 +223,15 @@ export default function Player({
     applySyncState,
   ]);
 
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const save = useCallback(
-    (forceCompleted?: boolean) => {
+    (forceCompleted = false, keepalive = false) => {
       const v = videoRef.current;
       if (!v || !readyRef.current || !Number.isFinite(v.duration) || v.duration <= 0) return;
       if (!forceCompleted && v.currentTime < 1) return;
@@ -235,10 +245,22 @@ export default function Player({
         updated_at: new Date().toISOString(),
       };
       onProgress(row);
-      supabase
-        .from('watch_progress')
-        .upsert(row, { onConflict: 'user_id,drive_file_id' })
-        .then(() => {});
+      saveProgress(row, { keepalive }).then(
+        () => {
+          if (mountedRef.current) setSaveError('');
+        },
+        (err) => {
+          console.error('Failed to save watch progress:', err);
+          lastSaveRef.current = 0;
+          if (mountedRef.current && !keepalive) {
+            setSaveError(
+              forceCompleted
+                ? 'Could not mark as watched. Please try again.'
+                : 'Could not save watch progress. Will retry automatically.',
+            );
+          }
+        },
+      );
     },
     [movie.drive_file_id, onProgress],
   );
@@ -263,14 +285,19 @@ export default function Player({
   }, [playing, menuOpen, scheduleHide]);
 
   useEffect(() => {
-    const flush = () => saveRef.current();
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') saveRef.current(false, true);
+    };
+    const onPageHide = () => {
+      saveRef.current(false, true);
+    };
     const videoEl = videoRef.current;
     const audioEl = audioRef.current;
-    document.addEventListener('visibilitychange', flush);
-    window.addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('pagehide', onPageHide);
     return () => {
-      document.removeEventListener('visibilitychange', flush);
-      window.removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
       videoEl?.pause();
       audioEl?.pause();
     };
@@ -1073,6 +1100,11 @@ export default function Player({
         {error && (
           <div className="banner-error" role="alert">
             {error}
+          </div>
+        )}
+        {saveError && (
+          <div className="banner-error" role="alert">
+            {saveError}
           </div>
         )}
 

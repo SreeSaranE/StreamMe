@@ -98,6 +98,11 @@ export const syncLibrary = () => media<{ count: number }>('sync');
 let token: { value: string; expiresAt: number } | null = null;
 let pending: Promise<{ value: string; expiresAt: number }> | null = null;
 let pendingForced: Promise<{ value: string; expiresAt: number }> | null = null;
+let authAccessToken: string | null = null;
+
+export function setAuthToken(accessToken: string | null) {
+  authAccessToken = accessToken;
+}
 
 export async function getDriveToken(force = false, failedToken?: string) {
   if (force) {
@@ -121,30 +126,104 @@ export async function getDriveToken(force = false, failedToken?: string) {
   return pending;
 }
 
-export async function startStreaming() {
-  if (!('serviceWorker' in navigator)) throw new Error('This browser cannot stream (no service worker).');
-  navigator.serviceWorker.addEventListener('message', (e) => {
-    if (e.data?.type !== 'need-token') return;
-    const force = Boolean(e.data?.force);
-    const failedToken = typeof e.data?.failedToken === 'string' ? e.data.failedToken : undefined;
-    getDriveToken(force, failedToken).then((t) => e.ports[0].postMessage(t), () => e.ports[0].postMessage(null));
+let streamingPromise: Promise<void> | null = null;
+let streamingReady = false;
+let swMessageListenerAttached = false;
+
+function handleServiceWorkerMessage(e: MessageEvent) {
+  if (e.data?.type !== 'need-token') return;
+  const port = e.ports?.[0];
+  if (!port) return;
+  const force = Boolean(e.data?.force);
+  const failedToken = typeof e.data?.failedToken === 'string' ? e.data.failedToken : undefined;
+  getDriveToken(force, failedToken).then(
+    (t) => port.postMessage(t),
+    () => port.postMessage(null),
+  );
+}
+
+export function startStreaming(): Promise<void> {
+  if (streamingReady && typeof navigator !== 'undefined' && navigator.serviceWorker?.controller) {
+    return Promise.resolve();
+  }
+  if (streamingPromise) return streamingPromise;
+
+  const run = (async () => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) {
+      throw new Error('This browser cannot stream (no service worker).');
+    }
+    if (!swMessageListenerAttached) {
+      navigator.serviceWorker.addEventListener('message', handleServiceWorkerMessage);
+      navigator.serviceWorker.startMessages?.();
+      swMessageListenerAttached = true;
+    }
+    await navigator.serviceWorker.register('/sw.js');
+    if (!navigator.serviceWorker.controller) {
+      await new Promise<void>((resolve, reject) => {
+        const onControllerChange = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(() => {
+          navigator.serviceWorker.removeEventListener('controllerchange', onControllerChange);
+          reject(new Error('Streaming did not start. Retry or reload the page.'));
+        }, 8000);
+        navigator.serviceWorker.addEventListener('controllerchange', onControllerChange, { once: true });
+      });
+    }
+    streamingReady = true;
+  })().finally(() => {
+    if (streamingPromise === run) streamingPromise = null;
   });
-  navigator.serviceWorker.startMessages();
-  await navigator.serviceWorker.register('/sw.js');
-  if (navigator.serviceWorker.controller) return;
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('Streaming did not start. Reload the page.')), 8000);
-    navigator.serviceWorker.addEventListener('controllerchange', () => {
-      clearTimeout(timer);
-      resolve();
-    }, { once: true });
-  });
+
+  streamingPromise = run;
+  return run;
+}
+
+export async function saveProgress(
+  row: Progress,
+  options?: { keepalive?: boolean },
+): Promise<void> {
+  if (options?.keepalive) {
+    const baseUrl = import.meta.env.VITE_SUPABASE_URL;
+    const apiKey = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
+    const accessToken =
+      authAccessToken ?? (await supabase.auth.getSession?.())?.data?.session?.access_token ?? null;
+    if (baseUrl && apiKey && accessToken && typeof fetch === 'function') {
+      const url = `${baseUrl.replace(/\/$/, '')}/rest/v1/watch_progress?on_conflict=user_id,drive_file_id`;
+      const res = await fetch(url, {
+        method: 'POST',
+        keepalive: true,
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: apiKey,
+          Authorization: `Bearer ${accessToken}`,
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify(row),
+      });
+      if (!res.ok) {
+        const text = await res.text().catch(() => '');
+        throw new ApiError(text || `Failed to save progress (${res.status})`, res.status);
+      }
+      return;
+    }
+  }
+
+  const { error } = await supabase
+    .from('watch_progress')
+    .upsert(row, { onConflict: 'user_id,drive_file_id' });
+  if (error) {
+    const message = error.message || 'Failed to save progress';
+    throw error instanceof Error ? error : new Error(message);
+  }
 }
 
 export async function signOut() {
   token = null;
   pending = null;
   pendingForced = null;
+  authAccessToken = null;
   navigator.serviceWorker?.controller?.postMessage({ type: 'forget-token' });
   await supabase.auth.signOut();
 }

@@ -4,6 +4,7 @@ import {
   ApiError,
   fetchAllRows,
   getDriveToken,
+  setAuthToken,
   signOut,
   startStreaming,
   supabase,
@@ -30,14 +31,15 @@ import {
 } from './preferences.ts';
 import { useRoute } from './router.tsx';
 
-let streaming: Promise<void> | null = null;
-
 export default function App() {
   const [session, setSession] = useState<Session | null>();
   const [prefs, setPrefs] = useState<Preferences>(() => loadPreferences());
 
   useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((_event, s) => setSession(s));
+    const { data } = supabase.auth.onAuthStateChange((_event, s) => {
+      setAuthToken(s?.access_token ?? null);
+      setSession(s);
+    });
     return () => data.subscription.unsubscribe();
   }, []);
 
@@ -110,9 +112,11 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const toastTimerRef = useRef<number | undefined>(undefined);
+  const syncingRef = useRef(false);
   const syncIntervalRef = useRef(prefs.syncIntervalMinutes);
   syncIntervalRef.current = prefs.syncIntervalMinutes;
 
@@ -198,6 +202,8 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
 
   const sync = useCallback(
     async (showToast = true) => {
+      if (syncingRef.current) return;
+      syncingRef.current = true;
       setSyncing(true);
       setError('');
       try {
@@ -207,6 +213,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
       } catch (e) {
         setError((e as Error).message);
       } finally {
+        syncingRef.current = false;
         setSyncing(false);
       }
     },
@@ -215,10 +222,12 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
 
   useEffect(() => {
     let cancelled = false;
+    setError('');
+    setDenied(false);
     (async () => {
       try {
         await getDriveToken();
-        await (streaming ??= startStreaming());
+        await startStreaming();
         const current = await load();
         if (cancelled) return;
         setReady(true);
@@ -236,7 +245,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     return () => {
       cancelled = true;
     };
-  }, [load, sync]);
+  }, [load, sync, retryCount]);
 
   const toggleFavorite = useCallback(
     async (movie: Movie) => {
@@ -323,7 +332,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
             <>
               <p className="auth-error">{error}</p>
               <div className="auth-actions">
-                <button className="btn btn-pri" type="button" onClick={() => location.reload()}>
+                <button className="btn btn-pri" type="button" onClick={() => setRetryCount((n) => n + 1)}>
                   Retry
                 </button>
                 <button className="btn" type="button" onClick={signOut}>
