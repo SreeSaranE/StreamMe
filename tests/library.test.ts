@@ -16,6 +16,15 @@ import {
   formatDuration,
   formatNativeAudioLabel,
   formatTime,
+  initialAudioSyncState,
+  isInternalAudioPause,
+  isPlayerBuffering,
+  onAudioError,
+  onAudioReady,
+  onAudioWaiting,
+  onSelectDefaultAudio,
+  onSelectSidecarAudio,
+  onTogglePlayWhileAudioBuffering,
   resolveSubtitles,
   resumeAt,
   srtToVtt,
@@ -449,5 +458,97 @@ describe('buildMoviesFromFlatDriveList', () => {
 
     const rows = buildMoviesFromFlatDriveList(allFiles);
     expect(rows.map((r) => r.drive_file_id)).toEqual(['v1']);
+  });
+});
+
+describe('sidecar audio sync state machine', () => {
+  it('pauses video when switching to sidecar audio while playing and resumes both when ready', () => {
+    const readyVideo = { ...initialAudioSyncState(), videoBuffering: false };
+    const selected = onSelectSidecarAudio(readyVideo, true);
+
+    expect(selected.pauseVideo).toBe(true);
+    expect(isPlayerBuffering(selected.state)).toBe(true);
+    expect(isInternalAudioPause(selected.state)).toBe(true);
+
+    const ready = onAudioReady(selected.state, true);
+    expect(ready.resumeBoth).toBe(true);
+    expect(ready.playAudioOnly).toBe(false);
+    expect(isPlayerBuffering(ready.state)).toBe(false);
+    expect(isInternalAudioPause(ready.state)).toBe(false);
+  });
+
+  it('does not auto-play when switching to sidecar audio while paused', () => {
+    const readyVideo = { ...initialAudioSyncState(), videoBuffering: false };
+    const selected = onSelectSidecarAudio(readyVideo, false);
+
+    expect(selected.pauseVideo).toBe(false);
+    expect(isPlayerBuffering(selected.state)).toBe(true);
+    expect(isInternalAudioPause(selected.state)).toBe(false);
+
+    const ready = onAudioReady(selected.state, true);
+    expect(ready.resumeBoth).toBe(false);
+    expect(ready.playAudioOnly).toBe(false);
+    expect(isPlayerBuffering(ready.state)).toBe(false);
+  });
+
+  it('pauses video on mid-playback audio waiting and resumes both on ready', () => {
+    const playing = { ...initialAudioSyncState(), videoBuffering: false };
+    const waiting = onAudioWaiting(playing, true);
+
+    expect(waiting.pauseVideo).toBe(true);
+    expect(isInternalAudioPause(waiting.state)).toBe(true);
+    expect(isPlayerBuffering(waiting.state)).toBe(true);
+
+    const ready = onAudioReady(waiting.state, true);
+    expect(ready.resumeBoth).toBe(true);
+    expect(isPlayerBuffering(ready.state)).toBe(false);
+  });
+
+  it('lets the user cancel and re-arm resume while audio is buffering', () => {
+    const waiting = onAudioWaiting(
+      { ...initialAudioSyncState(), videoBuffering: false },
+      true,
+    ).state;
+
+    const paused = onTogglePlayWhileAudioBuffering(waiting);
+    expect(paused.nextPlaying).toBe(false);
+    expect(paused.state.resumeAfterAudio).toBe(false);
+    expect(isInternalAudioPause(paused.state)).toBe(false);
+
+    const rearmed = onTogglePlayWhileAudioBuffering(paused.state);
+    expect(rearmed.nextPlaying).toBe(true);
+    expect(rearmed.state.resumeAfterAudio).toBe(true);
+
+    // If user stays paused when audio finishes buffering, it does not auto-resume.
+    const stayedPaused = onAudioReady(paused.state, true);
+    expect(stayedPaused.resumeBoth).toBe(false);
+    expect(stayedPaused.playAudioOnly).toBe(false);
+  });
+
+  it('clears buffering and resumes video when switching back to default or on audio error', () => {
+    const waiting = onAudioWaiting(
+      { ...initialAudioSyncState(), videoBuffering: false },
+      true,
+    ).state;
+
+    const fallbackDefault = onSelectDefaultAudio(waiting);
+    expect(fallbackDefault.resumeVideo).toBe(true);
+    expect(isPlayerBuffering(fallbackDefault.state)).toBe(false);
+
+    const err = onAudioError(waiting, false);
+    expect(err.resumeVideo).toBe(true);
+    expect(isPlayerBuffering(err.state)).toBe(false);
+  });
+
+  it('keeps buffering true until both video and audio are ready', () => {
+    const bothBuffering = {
+      videoBuffering: true,
+      audioBuffering: true,
+      resumeAfterAudio: true,
+    };
+    const audioOnlyReady = onAudioReady(bothBuffering, true);
+    expect(isPlayerBuffering(audioOnlyReady.state)).toBe(true);
+    expect(audioOnlyReady.state.videoBuffering).toBe(true);
+    expect(audioOnlyReady.state.audioBuffering).toBe(false);
   });
 });

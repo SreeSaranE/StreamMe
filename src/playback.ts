@@ -125,3 +125,119 @@ export function formatDuration(seconds: number | null): string {
   const m = totalMinutes % 60;
   return h > 0 ? `${h}h ${m}m` : `${m}m`;
 }
+
+export interface AudioSyncState {
+  videoBuffering: boolean;
+  audioBuffering: boolean;
+  resumeAfterAudio: boolean;
+}
+
+export function initialAudioSyncState(): AudioSyncState {
+  return {
+    videoBuffering: true,
+    audioBuffering: false,
+    resumeAfterAudio: false,
+  };
+}
+
+export function isPlayerBuffering(state: AudioSyncState): boolean {
+  return state.videoBuffering || state.audioBuffering;
+}
+
+export function isInternalAudioPause(state: AudioSyncState): boolean {
+  return state.audioBuffering && state.resumeAfterAudio;
+}
+
+export function onSelectSidecarAudio(
+  state: AudioSyncState,
+  videoPlaying: boolean,
+): { state: AudioSyncState; pauseVideo: boolean } {
+  return {
+    state: {
+      ...state,
+      audioBuffering: true,
+      resumeAfterAudio: videoPlaying || state.resumeAfterAudio,
+    },
+    pauseVideo: videoPlaying,
+  };
+}
+
+export function onSelectDefaultAudio(
+  state: AudioSyncState,
+): { state: AudioSyncState; resumeVideo: boolean } {
+  return {
+    state: {
+      ...state,
+      audioBuffering: false,
+      resumeAfterAudio: false,
+    },
+    resumeVideo: state.resumeAfterAudio,
+  };
+}
+
+export function onAudioWaiting(
+  state: AudioSyncState,
+  videoPlaying: boolean,
+): { state: AudioSyncState; pauseVideo: boolean } {
+  return {
+    state: {
+      ...state,
+      audioBuffering: true,
+      resumeAfterAudio: videoPlaying || state.resumeAfterAudio,
+    },
+    pauseVideo: videoPlaying,
+  };
+}
+
+export function onAudioReady(
+  state: AudioSyncState,
+  videoPaused: boolean,
+): { state: AudioSyncState; resumeBoth: boolean; playAudioOnly: boolean } {
+  if (state.resumeAfterAudio) {
+    return {
+      state: {
+        ...state,
+        audioBuffering: false,
+        resumeAfterAudio: false,
+      },
+      resumeBoth: true,
+      playAudioOnly: false,
+    };
+  }
+  return {
+    state: {
+      ...state,
+      audioBuffering: false,
+      resumeAfterAudio: false,
+    },
+    resumeBoth: false,
+    playAudioOnly: !videoPaused,
+  };
+}
+
+export function onAudioError(
+  state: AudioSyncState,
+  videoPlaying: boolean,
+): { state: AudioSyncState; resumeVideo: boolean } {
+  return {
+    state: {
+      ...state,
+      audioBuffering: false,
+      resumeAfterAudio: false,
+    },
+    resumeVideo: state.resumeAfterAudio || videoPlaying,
+  };
+}
+
+export function onTogglePlayWhileAudioBuffering(
+  state: AudioSyncState,
+): { state: AudioSyncState; nextPlaying: boolean } {
+  const nextPlaying = !state.resumeAfterAudio;
+  return {
+    state: {
+      ...state,
+      resumeAfterAudio: nextPlaying,
+    },
+    nextPlaying,
+  };
+}

@@ -12,10 +12,20 @@ import {
   formatDuration,
   formatNativeAudioLabel,
   formatTime,
+  initialAudioSyncState,
   isFinished,
+  isInternalAudioPause,
+  isPlayerBuffering,
+  onAudioError,
+  onAudioReady,
+  onAudioWaiting,
+  onSelectDefaultAudio,
+  onSelectSidecarAudio,
+  onTogglePlayWhileAudioBuffering,
   resolveSubtitles,
   resumeAt,
   srtToVtt,
+  type AudioSyncState,
 } from '../playback.ts';
 import type { PlaybackSpeed, Preferences } from '../preferences.ts';
 import { Link, routePath } from '../router.tsx';
@@ -87,6 +97,7 @@ export default function Player({
   const lastSaveRef = useRef(0);
   const lastSubIdRef = useRef<string | null>(null);
   const hideTimerRef = useRef<number | undefined>(undefined);
+  const syncStateRef = useRef<AudioSyncState>(initialAudioSyncState());
 
   const availableSubtitles = useMemo(() => resolveSubtitles(movie), [movie]);
   const sidecarAudioTracks = useMemo(() => movie.audio_tracks ?? [], [movie.audio_tracks]);
@@ -162,6 +173,11 @@ export default function Player({
 
   const menuOpen = speedMenuOpen || tracksMenuOpen;
 
+  const applySyncState = useCallback((next: AudioSyncState) => {
+    syncStateRef.current = next;
+    setBuffering(isPlayerBuffering(next));
+  }, []);
+
   const readNativeAudioTracks = useCallback((video: WebkitVideoElement | null) => {
     const list = video?.audioTracks;
     if (!list || list.length === 0) return [];
@@ -191,7 +207,7 @@ export default function Player({
     setCurrentTime(0);
     setDuration(movie.duration_seconds ?? 0);
     setBufferedEnd(0);
-    setBuffering(true);
+    applySyncState(initialAudioSyncState());
     setSpeed(prefs.defaultSpeed);
     setSpeedMenuOpen(false);
     setControlsVisible(true);
@@ -201,6 +217,7 @@ export default function Player({
     availableSubtitles,
     prefs.autoSubtitles,
     prefs.defaultSpeed,
+    applySyncState,
   ]);
 
   const save = useCallback(
@@ -343,22 +360,72 @@ export default function Player({
     }
   }, [activeSidecarAudio]);
 
+  const pauseForAudioBuffer = useCallback(() => {
+    const v = videoRef.current;
+    const { state, pauseVideo } = onAudioWaiting(syncStateRef.current, Boolean(v && !v.paused));
+    applySyncState(state);
+    if (pauseVideo && v) {
+      v.pause();
+    }
+  }, [applySyncState]);
+
+  const handleAudioReady = useCallback((a: HTMLAudioElement) => {
+    const v = videoRef.current;
+    const { state, resumeBoth, playAudioOnly } = onAudioReady(
+      syncStateRef.current,
+      Boolean(!v || v.paused),
+    );
+    applySyncState(state);
+    if (v && a.readyState >= 1 && Math.abs(a.currentTime - v.currentTime) > 0.15) {
+      try {
+        a.currentTime = Math.max(
+          0,
+          Number.isFinite(a.duration) ? Math.min(a.duration, v.currentTime) : v.currentTime,
+        );
+      } catch {
+        // Ignore seek errors before audio metadata is ready.
+      }
+    }
+    if (resumeBoth && v) {
+      setPlaying(true);
+      v.play().catch(() => {});
+      a.play().catch(() => {});
+    } else if (playAudioOnly && a.paused) {
+      a.play().catch(() => {});
+    }
+  }, [applySyncState]);
+
   const togglePlay = useCallback(() => {
     const v = videoRef.current;
     if (!v) return;
     const a = audioRef.current;
+    if (syncStateRef.current.audioBuffering) {
+      const { state, nextPlaying } = onTogglePlayWhileAudioBuffering(syncStateRef.current);
+      applySyncState(state);
+      setPlaying(nextPlaying);
+      if (!nextPlaying) {
+        v.pause();
+        a?.pause();
+      }
+      scheduleHide();
+      return;
+    }
     if (v.paused) {
       v.play().catch(() => {});
       if (a && activeSidecarAudio) {
-        syncAudioTime(v.currentTime, true);
-        a.play().catch(() => {});
+        if (a.readyState < 3) {
+          pauseForAudioBuffer();
+        } else {
+          syncAudioTime(v.currentTime, true);
+          a.play().catch(() => {});
+        }
       }
     } else {
       v.pause();
       a?.pause();
     }
     scheduleHide();
-  }, [activeSidecarAudio, scheduleHide, syncAudioTime]);
+  }, [activeSidecarAudio, applySyncState, pauseForAudioBuffer, scheduleHide, syncAudioTime]);
 
   const seekBy = useCallback(
     (delta: number) => {
@@ -426,18 +493,44 @@ export default function Player({
 
   const handleSelectAudio = useCallback(
     (choice: AudioChoice) => {
+      if (choice.key === selectedAudioKey) {
+        setTracksMenuOpen(false);
+        return;
+      }
       setError('');
-      setSelectedAudioKey(choice.key);
       const v = videoRef.current;
+      if (choice.kind === 'sidecar') {
+        const { state, pauseVideo } = onSelectSidecarAudio(
+          syncStateRef.current,
+          Boolean(v && !v.paused),
+        );
+        applySyncState(state);
+        if (pauseVideo && v) {
+          v.pause();
+        }
+        setSelectedAudioKey(choice.key);
+        setTracksMenuOpen(false);
+        return;
+      }
+
+      const { state, resumeVideo } = onSelectDefaultAudio(syncStateRef.current);
+      applySyncState(state);
+      setSelectedAudioKey(choice.key);
+      if (v) {
+        v.muted = muted;
+      }
       if (choice.kind === 'native' && v?.audioTracks) {
         for (let i = 0; i < v.audioTracks.length; i++) {
           v.audioTracks[i].enabled = i === choice.nativeIndex;
         }
         setNativeAudioTracks(readNativeAudioTracks(v));
       }
+      if (resumeVideo && v?.paused) {
+        v.play().catch(() => {});
+      }
       setTracksMenuOpen(false);
     },
-    [readNativeAudioTracks],
+    [applySyncState, muted, readNativeAudioTracks, selectedAudioKey],
   );
 
   const handleSelectSubtitle = useCallback((id: string | null) => {
@@ -597,38 +690,54 @@ export default function Player({
             }
             setCurrentTime(v.currentTime);
             readyRef.current = true;
-            setBuffering(false);
+            applySyncState({ ...syncStateRef.current, videoBuffering: false });
           }}
           onPlay={() => {
-            setPlaying(true);
             const v = videoRef.current;
             const a = audioRef.current;
+            if (v && activeSidecarAudio && syncStateRef.current.audioBuffering) {
+              applySyncState({ ...syncStateRef.current, resumeAfterAudio: true });
+              v.pause();
+              return;
+            }
+            setPlaying(true);
             if (v && a && activeSidecarAudio) {
               syncAudioTime(v.currentTime);
               a.play().catch(() => {});
             }
           }}
           onPause={() => {
+            if (isInternalAudioPause(syncStateRef.current)) return;
             setPlaying(false);
             audioRef.current?.pause();
             save();
           }}
           onWaiting={() => {
-            setBuffering(true);
+            applySyncState({ ...syncStateRef.current, videoBuffering: true });
             audioRef.current?.pause();
           }}
           onPlaying={() => {
-            setBuffering(false);
             const v = videoRef.current;
             const a = audioRef.current;
+            applySyncState({ ...syncStateRef.current, videoBuffering: false });
+            if (v && activeSidecarAudio && syncStateRef.current.audioBuffering) {
+              applySyncState({ ...syncStateRef.current, resumeAfterAudio: true });
+              v.pause();
+              return;
+            }
             if (v && a && activeSidecarAudio) {
               syncAudioTime(v.currentTime);
               a.play().catch(() => {});
             }
           }}
-          onCanPlay={() => setBuffering(false)}
+          onCanPlay={() => applySyncState({ ...syncStateRef.current, videoBuffering: false })}
           onSeeking={(e) => {
-            syncAudioTime(e.currentTarget.currentTime, true);
+            const v = e.currentTarget;
+            syncAudioTime(v.currentTime, true);
+            const a = audioRef.current;
+            if (activeSidecarAudio && a && a.readyState < 3 && !v.paused) {
+              pauseForAudioBuffer();
+            }
           }}
           onTimeUpdate={(e) => {
             const v = e.currentTarget;
@@ -653,10 +762,20 @@ export default function Player({
             }
           }}
           onSeeked={(e) => {
-            syncAudioTime(e.currentTarget.currentTime, true);
+            const v = e.currentTarget;
+            syncAudioTime(v.currentTime, true);
+            const a = audioRef.current;
+            if (activeSidecarAudio && a && a.readyState < 3 && !v.paused) {
+              pauseForAudioBuffer();
+            }
             save();
           }}
           onEnded={() => {
+            applySyncState({
+              ...syncStateRef.current,
+              audioBuffering: false,
+              resumeAfterAudio: false,
+            });
             audioRef.current?.pause();
             save(true);
             if (prefs.autoPlayNext && upNext[0]) {
@@ -664,7 +783,11 @@ export default function Player({
             }
           }}
           onError={() => {
-            setBuffering(false);
+            applySyncState({
+              videoBuffering: false,
+              audioBuffering: false,
+              resumeAfterAudio: false,
+            });
             setError('Cannot play this file. Check codec compatibility (MP4 H.264 + AAC) or Drive access.');
           }}
         >
@@ -686,6 +809,7 @@ export default function Player({
             ref={audioRef}
             src={driveUrl(activeSidecarAudio.id, activeSidecarAudio.mime_type, activeSidecarAudio.size)}
             preload="auto"
+            onLoadStart={() => pauseForAudioBuffer()}
             onLoadedMetadata={(e) => {
               const a = e.currentTarget;
               const v = videoRef.current;
@@ -701,23 +825,33 @@ export default function Player({
                 } catch {
                   // Ignore if not yet seekable.
                 }
-                if (!v.paused) a.play().catch(() => {});
+              }
+              if (a.readyState >= 3) {
+                handleAudioReady(a);
               }
             }}
-            onCanPlay={(e) => {
-              setBuffering(false);
-              const v = videoRef.current;
-              const a = e.currentTarget;
-              if (v && !v.paused && a.paused) {
-                syncAudioTime(v.currentTime);
-                a.play().catch(() => {});
+            onCanPlay={(e) => handleAudioReady(e.currentTarget)}
+            onSeeked={(e) => {
+              if (syncStateRef.current.audioBuffering && e.currentTarget.readyState >= 3) {
+                handleAudioReady(e.currentTarget);
               }
             }}
-            onWaiting={() => setBuffering(true)}
-            onPlaying={() => setBuffering(false)}
+            onWaiting={() => pauseForAudioBuffer()}
+            onPlaying={(e) => handleAudioReady(e.currentTarget)}
             onError={() => {
-              setBuffering(false);
+              const v = videoRef.current;
+              const { state, resumeVideo } = onAudioError(
+                syncStateRef.current,
+                Boolean(v && !v.paused),
+              );
+              applySyncState(state);
               setSelectedAudioKey('default');
+              if (v) {
+                v.muted = muted;
+                if (resumeVideo && v.paused) {
+                  v.play().catch(() => {});
+                }
+              }
               setError(`Could not load audio track "${activeSidecarAudio.label}". Switched back to default audio.`);
             }}
           />
