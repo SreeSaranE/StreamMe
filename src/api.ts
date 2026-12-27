@@ -63,8 +63,10 @@ export class ApiError extends Error {
   }
 }
 
-async function media<T>(action: 'token' | 'sync'): Promise<T> {
-  const { data, error } = await supabase.functions.invoke('media', { body: { action } });
+async function media<T>(action: 'token' | 'sync', extra?: Record<string, unknown>): Promise<T> {
+  const { data, error } = await supabase.functions.invoke('media', {
+    body: { action, ...extra },
+  });
   if (error instanceof FunctionsHttpError) {
     const body = await error.context.json().catch(() => ({}));
     throw new ApiError(body.error ?? error.message, error.context.status);
@@ -95,8 +97,23 @@ export const syncLibrary = () => media<{ count: number }>('sync');
 
 let token: { value: string; expiresAt: number } | null = null;
 let pending: Promise<{ value: string; expiresAt: number }> | null = null;
+let pendingForced: Promise<{ value: string; expiresAt: number }> | null = null;
 
-export async function getDriveToken() {
+export async function getDriveToken(force = false, failedToken?: string) {
+  if (force) {
+    if (failedToken && token && token.value !== failedToken && token.expiresAt - Date.now() > 5 * 60_000) {
+      return token;
+    }
+    if (!pendingForced) {
+      if (!failedToken || token?.value === failedToken) token = null;
+      pendingForced = media<{ accessToken: string; expiresAt: number }>('token', { force: true })
+        .then((t) => (token = { value: t.accessToken, expiresAt: t.expiresAt }))
+        .finally(() => (pendingForced = null));
+    }
+    return pendingForced;
+  }
+
+  if (pendingForced) return pendingForced;
   if (token && token.expiresAt - Date.now() > 5 * 60_000) return token;
   pending ??= media<{ accessToken: string; expiresAt: number }>('token')
     .then((t) => (token = { value: t.accessToken, expiresAt: t.expiresAt }))
@@ -108,7 +125,9 @@ export async function startStreaming() {
   if (!('serviceWorker' in navigator)) throw new Error('This browser cannot stream (no service worker).');
   navigator.serviceWorker.addEventListener('message', (e) => {
     if (e.data?.type !== 'need-token') return;
-    getDriveToken().then((t) => e.ports[0].postMessage(t), () => e.ports[0].postMessage(null));
+    const force = Boolean(e.data?.force);
+    const failedToken = typeof e.data?.failedToken === 'string' ? e.data.failedToken : undefined;
+    getDriveToken(force, failedToken).then((t) => e.ports[0].postMessage(t), () => e.ports[0].postMessage(null));
   });
   navigator.serviceWorker.startMessages();
   await navigator.serviceWorker.register('/sw.js');
@@ -124,6 +143,8 @@ export async function startStreaming() {
 
 export async function signOut() {
   token = null;
+  pending = null;
+  pendingForced = null;
   navigator.serviceWorker?.controller?.postMessage({ type: 'forget-token' });
   await supabase.auth.signOut();
 }

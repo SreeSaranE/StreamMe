@@ -15,6 +15,7 @@ import {
 
 const MAX_TMDB_PER_SYNC = 60;
 const TMDB_BATCH_SIZE = 5;
+const MIN_FORCE_REFRESH_MS = 10_000;
 
 const env = (k: string) => Deno.env.get(k) ?? '';
 const secretKey = env('SUPABASE_SECRET_KEYS')
@@ -22,43 +23,59 @@ const secretKey = env('SUPABASE_SECRET_KEYS')
   : env('SUPABASE_SERVICE_ROLE_KEY');
 const db = createClient(env('SUPABASE_URL'), secretKey, { auth: { persistSession: false } });
 
-let cached: { accessToken: string; expiresAt: number } | null = null;
+let cached: { accessToken: string; expiresAt: number; fetchedAt: number } | null = null;
+let pendingToken: Promise<{ accessToken: string; expiresAt: number }> | null = null;
 
 const b64url = (data: Uint8Array | string) => {
   const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data;
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 };
 
-async function driveToken() {
-  if (cached && cached.expiresAt - Date.now() > 10 * 60_000) return cached;
-  const sa = JSON.parse(env('GOOGLE_SERVICE_ACCOUNT'));
-  const der = Uint8Array.from(
-    atob(sa.private_key.replace(/-----[^-]+-----|\s/g, '')),
-    (c) => c.charCodeAt(0),
-  );
-  const key = await crypto.subtle.importKey(
-    'pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'],
-  );
-  const now = Math.floor(Date.now() / 1000);
-  const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64url(JSON.stringify({
-    iss: sa.client_email,
-    scope: 'https://www.googleapis.com/auth/drive.readonly',
-    aud: 'https://oauth2.googleapis.com/token',
-    iat: now,
-    exp: now + 3600,
-  }))}`;
-  const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
-  const res = await fetch('https://oauth2.googleapis.com/token', {
-    method: 'POST',
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion: `${unsigned}.${b64url(new Uint8Array(sig))}`,
-    }),
+async function driveToken(force = false): Promise<{ accessToken: string; expiresAt: number }> {
+  const nowMs = Date.now();
+  if (cached && !force && cached.expiresAt - nowMs > 10 * 60_000) {
+    return { accessToken: cached.accessToken, expiresAt: cached.expiresAt };
+  }
+  if (cached && force && nowMs - cached.fetchedAt < MIN_FORCE_REFRESH_MS) {
+    return { accessToken: cached.accessToken, expiresAt: cached.expiresAt };
+  }
+  if (pendingToken) return pendingToken;
+
+  pendingToken = (async () => {
+    const sa = JSON.parse(env('GOOGLE_SERVICE_ACCOUNT'));
+    const der = Uint8Array.from(
+      atob(sa.private_key.replace(/-----[^-]+-----|\s/g, '')),
+      (c) => c.charCodeAt(0),
+    );
+    const key = await crypto.subtle.importKey(
+      'pkcs8', der, { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' }, false, ['sign'],
+    );
+    const now = Math.floor(Date.now() / 1000);
+    const unsigned = `${b64url(JSON.stringify({ alg: 'RS256', typ: 'JWT' }))}.${b64url(JSON.stringify({
+      iss: sa.client_email,
+      scope: 'https://www.googleapis.com/auth/drive.readonly',
+      aud: 'https://oauth2.googleapis.com/token',
+      iat: now,
+      exp: now + 3600,
+    }))}`;
+    const sig = await crypto.subtle.sign('RSASSA-PKCS1-v1_5', key, new TextEncoder().encode(unsigned));
+    const res = await fetch('https://oauth2.googleapis.com/token', {
+      method: 'POST',
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion: `${unsigned}.${b64url(new Uint8Array(sig))}`,
+      }),
+    });
+    if (!res.ok) throw new Error(`Google token request failed: ${await res.text()}`);
+    const body = await res.json();
+    const fetchedAt = Date.now();
+    cached = { accessToken: body.access_token, expiresAt: fetchedAt + body.expires_in * 1000, fetchedAt };
+    return { accessToken: cached.accessToken, expiresAt: cached.expiresAt };
+  })().finally(() => {
+    pendingToken = null;
   });
-  if (!res.ok) throw new Error(`Google token request failed: ${await res.text()}`);
-  const body = await res.json();
-  cached = { accessToken: body.access_token, expiresAt: Date.now() + body.expires_in * 1000 };
-  return cached;
+
+  return pendingToken;
 }
 
 async function list(q: string, token: string): Promise<DriveFile[]> {
@@ -275,8 +292,8 @@ Deno.serve(async (req) => {
     if (error) throw error;
     if (!allowed) return reply({ error: 'This account is not authorized' }, 403);
 
-    const { action } = await req.json();
-    if (action === 'token') return reply(await driveToken());
+    const { action, force } = await req.json();
+    if (action === 'token') return reply(await driveToken(Boolean(force)));
     if (action === 'sync') return reply({ count: await sync() });
     return reply({ error: 'Unknown action' }, 400);
   } catch (e) {

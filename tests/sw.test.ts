@@ -5,11 +5,18 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const SIZE = 100 * 1024 * 1024;
 let onFetch: (e: unknown) => void;
 const upstream = vi.fn();
+const messages: Array<{ type: string; force: boolean; failedToken?: string }> = [];
+let tokenHandler: (msg: { type: string; force: boolean; failedToken?: string }) => Promise<{ value: string; expiresAt: number }>;
 
 beforeEach(() => {
   upstream.mockReset().mockImplementation(async () => new Response('x', { status: 206 }));
+  messages.length = 0;
+  tokenHandler = async () => ({ value: 'tok', expiresAt: Date.now() + 3.6e6 });
   const page = {
-    postMessage: (_m: unknown, [port]: MessagePort[]) => port.postMessage({ value: 'tok', expiresAt: Date.now() + 3.6e6 }),
+    postMessage: (m: { type: string; force: boolean; failedToken?: string }, [port]: MessagePort[]) => {
+      messages.push(m);
+      tokenHandler(m).then((t) => port.postMessage(t));
+    },
   };
   runInNewContext(readFileSync('public/sw.js', 'utf8'), {
     self: {
@@ -56,6 +63,58 @@ describe('service worker streaming', () => {
   it('retries once on an expired token', async () => {
     upstream.mockResolvedValueOnce(new Response('', { status: 401 }));
     expect((await request(movie, 'bytes=0-1')).status).toBe(206);
+    expect(upstream).toHaveBeenCalledTimes(2);
+  });
+  it('requests a forced refresh with failedToken on 401 and retries with the new token', async () => {
+    tokenHandler = async (msg) => ({
+      value: msg.force ? 'tok-2' : 'tok-1',
+      expiresAt: Date.now() + 3.6e6,
+    });
+    upstream.mockImplementation(async (_url: string, init: { headers: Record<string, string> }) =>
+      init.headers.Authorization === 'Bearer tok-1'
+        ? new Response('', { status: 401 })
+        : new Response('ok', { status: 206 }),
+    );
+
+    const res = await request(movie, 'bytes=0-1');
+    expect(res.status).toBe(206);
+    expect(messages).toEqual([
+      { type: 'need-token', force: false },
+      { type: 'need-token', force: true, failedToken: 'tok-1' },
+    ]);
+    expect(upstream.mock.calls[0][1].headers.Authorization).toBe('Bearer tok-1');
+    expect(upstream.mock.calls[1][1].headers.Authorization).toBe('Bearer tok-2');
+  });
+  it('coalesces concurrent 401 forced refreshes into a single page request', async () => {
+    let releaseRefresh: (() => void) | undefined;
+    tokenHandler = async (msg) => {
+      if (!msg.force) return { value: 'tok-1', expiresAt: Date.now() + 3.6e6 };
+      await new Promise<void>((resolve) => {
+        releaseRefresh = resolve;
+      });
+      return { value: 'tok-2', expiresAt: Date.now() + 3.6e6 };
+    };
+    upstream.mockImplementation(async (_url: string, init: { headers: Record<string, string> }) =>
+      init.headers.Authorization === 'Bearer tok-1'
+        ? new Response('', { status: 401 })
+        : new Response('ok', { status: 206 }),
+    );
+
+    const p1 = request(movie, 'bytes=0-1');
+    const p2 = request(movie, 'bytes=2-3');
+    await new Promise((r) => setTimeout(r, 20));
+    releaseRefresh?.();
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.status).toBe(206);
+    expect(r2.status).toBe(206);
+    expect(messages.filter((m) => m.force)).toHaveLength(1);
+    expect(messages.filter((m) => !m.force)).toHaveLength(1);
+  });
+  it('returns 401 without looping if the retried token also returns 401', async () => {
+    upstream.mockImplementation(async () => new Response('', { status: 401 }));
+    const res = await request(movie, 'bytes=0-1');
+    expect(res.status).toBe(401);
     expect(upstream).toHaveBeenCalledTimes(2);
   });
   it('streams sidecar audio files with range support', async () => {
