@@ -211,5 +211,10 @@ describe('catalog helpers', () => {
         i.kind === 'movie' ? i.movie.drive_file_id : i.name,
       ),
     ).toEqual(['b', 'c']);
+    expect(
+      getRecentlyAdded([mA, mB, mC], 2, { filter: 'unwatched', progress }).map((i) =>
+        i.kind === 'movie' ? i.movie.drive_file_id : i.name,
+      ),
+    ).toEqual(['c', 'a']);
   });
 });

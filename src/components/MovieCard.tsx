@@ -55,9 +55,10 @@ interface MovieCardProps {
   progress?: Progress;
   liked: boolean;
   onFavorite: (movie: Movie) => void;
+  onClearProgress?: (driveFileId: string) => void;
 }
 
-function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps) {
+function MovieCard({ movie, progress, liked, onFavorite, onClearProgress }: MovieCardProps) {
   const pct =
     progress && progress.duration_seconds > 0
       ? Math.min(100, Math.round((progress.position_seconds / progress.duration_seconds) * 100))
@@ -80,6 +81,17 @@ function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps) {
             </div>
           )}
         </Link>
+        {progress && onClearProgress && (
+          <button
+            className="card-remove"
+            type="button"
+            title="Remove from watch history"
+            aria-label={`Remove ${displayTitle} from watch history`}
+            onClick={() => onClearProgress(movie.drive_file_id)}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        )}
         <button
           className={liked ? 'card-fav liked' : 'card-fav'}
           type="button"
@@ -237,9 +249,17 @@ interface MovieRowProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   onFavorite: (movie: Movie) => void;
+  onClearProgress?: (driveFileId: string) => void;
 }
 
-export function MovieRow({ title, list, progress, favorites, onFavorite }: MovieRowProps) {
+export function MovieRow({
+  title,
+  list,
+  progress,
+  favorites,
+  onFavorite,
+  onClearProgress,
+}: MovieRowProps) {
   if (!list.length) return null;
   return (
     <section className="row-sec">
@@ -252,6 +272,7 @@ export function MovieRow({ title, list, progress, favorites, onFavorite }: Movie
             progress={progress[movie.drive_file_id]}
             liked={favorites.has(movie.drive_file_id)}
             onFavorite={onFavorite}
+            onClearProgress={onClearProgress}
           />
         ))}
       </div>
@@ -264,9 +285,16 @@ interface MovieGridProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   onFavorite: (movie: Movie) => void;
+  onClearProgress?: (driveFileId: string) => void;
 }
 
-export function MovieGrid({ list, progress, favorites, onFavorite }: MovieGridProps) {
+export function MovieGrid({
+  list,
+  progress,
+  favorites,
+  onFavorite,
+  onClearProgress,
+}: MovieGridProps) {
   return (
     <div className="grid">
       {list.map((movie) => (
@@ -276,6 +304,7 @@ export function MovieGrid({ list, progress, favorites, onFavorite }: MovieGridPr
           progress={progress[movie.drive_file_id]}
           liked={favorites.has(movie.drive_file_id)}
           onFavorite={onFavorite}
+          onClearProgress={onClearProgress}
         />
       ))}
     </div>

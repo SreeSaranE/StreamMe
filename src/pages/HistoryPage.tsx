@@ -8,6 +8,7 @@ interface HistoryPageProps {
   favorites: Set<string>;
   error: string;
   onFavorite: (movie: Movie) => void;
+  onClearProgress: (driveFileId: string) => void;
 }
 
 export default function HistoryPage({
@@ -16,6 +17,7 @@ export default function HistoryPage({
   favorites,
   error,
   onFavorite,
+  onClearProgress,
 }: HistoryPageProps) {
   const list = movies
     .filter((m) => progress[m.drive_file_id])
@@ -39,6 +41,7 @@ export default function HistoryPage({
           progress={progress}
           favorites={favorites}
           onFavorite={onFavorite}
+          onClearProgress={onClearProgress}
         />
       ) : (
         <div className="empty-state">

@@ -309,10 +309,14 @@ export function filterAndSortBrowseItems(
   });
 }
 
-export function getRecentlyAdded(movies: Movie[], limit = 16): BrowseItem[] {
+export function getRecentlyAdded(
+  movies: Movie[],
+  limit = 16,
+  options?: { filter?: BrowseFilter; progress?: Record<string, Progress> },
+): BrowseItem[] {
   return filterAndSortBrowseItems(groupBrowseItems(movies), {
     sort: 'recent',
-    filter: 'all',
-    progress: {},
+    filter: options?.filter ?? 'all',
+    progress: options?.progress ?? {},
   }).slice(0, limit);
 }

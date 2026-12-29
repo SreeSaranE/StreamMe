@@ -347,7 +347,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
         delete next[driveFileId];
         return next;
       });
-      notify('Progress reset');
+      notify('Removed from watch history');
     },
     [notify],
   );
@@ -440,6 +440,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           error={error}
           onFavorite={toggleFavorite}
           onFavoriteGroup={toggleFavoriteGroup}
+          onClearProgress={clearProgress}
           onSync={() => sync(true)}
         />
       );
@@ -464,6 +465,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           favorites={favorites}
           error={error}
           onFavorite={toggleFavorite}
+          onClearProgress={clearProgress}
         />
       );
       break;
@@ -503,6 +505,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           error={error}
           onFavorite={toggleFavorite}
           onFavoriteGroup={toggleFavoriteGroup}
+          onClearProgress={clearProgress}
         />
       );
       break;

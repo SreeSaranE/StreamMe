@@ -9,7 +9,7 @@ import {
 } from '../catalog.ts';
 import { Icon } from '../components/Icons.tsx';
 import { formatDuration } from '../playback.ts';
-import { Link, routePath } from '../router.tsx';
+import { goBack, Link, routePath } from '../router.tsx';
 
 interface SeriesPageProps {
   series: string;
@@ -19,6 +19,7 @@ interface SeriesPageProps {
   error: string;
   onFavorite: (movie: Movie) => void;
   onFavoriteGroup: (movies: Movie[], label: string) => void;
+  onClearProgress: (driveFileId: string) => void;
 }
 
 export default function SeriesPage({
@@ -29,6 +30,7 @@ export default function SeriesPage({
   error,
   onFavorite,
   onFavoriteGroup,
+  onClearProgress,
 }: SeriesPageProps) {
   const key = series.trim().toLowerCase();
   const episodes = useMemo(
@@ -71,6 +73,10 @@ export default function SeriesPage({
             {error}
           </div>
         )}
+        <button className="back-btn" type="button" onClick={() => goBack('/')}>
+          <Icon name="back" size={16} />
+          <span>Back</span>
+        </button>
         <h1 className="page-title">{series}</h1>
         <div className="empty-state">
           <h2>Series not found</h2>
@@ -84,6 +90,9 @@ export default function SeriesPage({
   }
 
   const title = episodes[0].series_name?.trim() || series;
+  const fallbackPath = episodes[0]?.folder
+    ? routePath({ name: 'folder', folder: episodes[0].folder })
+    : '/';
   const posterMovie = episodes.find((e) => posterSrc(e)) ?? episodes[0];
   const poster = posterSrc(posterMovie);
   const overview = episodes.find((e) => e.series_overview?.trim())?.series_overview ?? null;
@@ -105,6 +114,11 @@ export default function SeriesPage({
           {error}
         </div>
       )}
+
+      <button className="back-btn" type="button" onClick={() => goBack(fallbackPath)}>
+        <Icon name="back" size={16} />
+        <span>Back</span>
+      </button>
 
       <div className="series-head">
         <div className="series-poster">
@@ -191,6 +205,17 @@ export default function SeriesPage({
                   )}
                 </div>
               </Link>
+              {p && (
+                <button
+                  className="ico-btn"
+                  type="button"
+                  title="Remove from watch history"
+                  aria-label={`Remove ${ep.title} from watch history`}
+                  onClick={() => onClearProgress(ep.drive_file_id)}
+                >
+                  <Icon name="x" size={14} />
+                </button>
+              )}
               <button
                 className={liked ? 'ico-btn ep-fav liked' : 'ico-btn ep-fav'}
                 type="button"
