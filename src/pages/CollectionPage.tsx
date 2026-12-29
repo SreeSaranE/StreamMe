@@ -5,8 +5,9 @@ import {
   isGroupFavorited,
   sortMoviesChronologically,
 } from '../catalog.ts';
+import { Icon } from '../components/Icons.tsx';
 import { MovieGrid } from '../components/MovieCard.tsx';
-import { Link } from '../router.tsx';
+import { goBack, Link, routePath } from '../router.tsx';
 
 interface CollectionPageProps {
   collection: string;
@@ -37,6 +38,9 @@ export default function CollectionPage({
     ? [span, `${list.length} movie${list.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
     : '';
   const collectionLiked = isGroupFavorited(list, favorites);
+  const fallbackPath = list[0]?.folder
+    ? routePath({ name: 'folder', folder: list[0].folder })
+    : '/';
 
   return (
     <div className="page">
@@ -45,6 +49,10 @@ export default function CollectionPage({
           {error}
         </div>
       )}
+      <button className="back-btn" type="button" onClick={() => goBack(fallbackPath)}>
+        <Icon name="back" size={16} />
+        <span>Back</span>
+      </button>
       <div className="page-head">
         <div>
           <h1 className="page-title">{title}</h1>

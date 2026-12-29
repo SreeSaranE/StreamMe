@@ -310,3 +310,39 @@ export function shouldShowUpNextPrompt(
   if (!Number.isFinite(duration) || duration < 30 || !Number.isFinite(currentTime)) return false;
   return duration - currentTime <= 15;
 }
+
+export interface LockableScreenOrientation {
+  lock?: (orientation: 'landscape' | 'portrait' | 'natural' | 'any') => Promise<void>;
+  unlock?: () => void;
+}
+
+export function shouldLockLandscapeOnFullscreen(input: {
+  touchMode: boolean;
+  viewportWidth: number;
+  viewportHeight: number;
+}): boolean {
+  if (input.touchMode) return true;
+  return Number.isFinite(input.viewportWidth) && input.viewportWidth > 0 && input.viewportWidth <= 900;
+}
+
+export async function lockLandscapeOrientation(
+  orientation: LockableScreenOrientation | null | undefined,
+): Promise<boolean> {
+  if (typeof orientation?.lock !== 'function') return false;
+  try {
+    await orientation.lock('landscape');
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function unlockScreenOrientation(
+  orientation: LockableScreenOrientation | null | undefined,
+): void {
+  try {
+    orientation?.unlock?.();
+  } catch {
+    // Ignore unsupported or rejected unlock calls.
+  }
+}

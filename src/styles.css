@@ -409,11 +409,23 @@ svg.ico {
 .page-head .page-title { margin: 0; }
 .page-head .collection-meta { margin: 4px 0 0; }
 
-.browse-bar {
-  display: flex;
-  justify-content: flex-end;
-  margin-bottom: 20px;
+.back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px 0 6px;
+  margin: 0 0 16px -6px;
+  border-radius: var(--r);
+  font-size: 0.84rem;
+  font-weight: var(--fw-medium);
+  color: var(--muted);
 }
+.back-btn:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
 .browse-controls {
   display: flex;
   align-items: center;
@@ -616,6 +628,24 @@ svg.ico {
 .card-fav.liked { opacity: 1; }
 .card-fav.liked { background: #ffffff; color: #0a0a0a; }
 
+.card-remove {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--r);
+  background: rgba(0, 0, 0, 0.6);
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  transition: opacity 140ms ease, background 140ms ease;
+}
+.card:hover .card-remove,
+.card-remove:focus-visible { opacity: 1; }
+.card-remove:hover { background: rgba(0, 0, 0, 0.85); }
+
 .card-progress {
   position: absolute;
   left: 0;
@@ -680,7 +710,8 @@ svg.ico {
   -webkit-tap-highlight-color: transparent;
   flex: 0 0 auto;
 }
-.video-stage:fullscreen { width: 100vw; height: 100vh; }
+.video-stage:fullscreen,
+.video-stage:-webkit-full-screen { width: 100%; height: 100%; }
 .video-el {
   width: 100%;
   height: 100%;
@@ -1046,7 +1077,6 @@ svg.ico {
   .tracks-grid.two-col {
     grid-template-columns: minmax(0, 1fr);
   }
-  .browse-bar { justify-content: flex-start; }
   .upnext-overlay {
     left: 16px;
     right: 16px;
@@ -1292,6 +1322,7 @@ svg.ico {
   .scrubber { height: 28px; }
   .scrub-fill::after { transform: translateY(-50%) scale(1); }
   .p-btn { min-width: 36px; height: 36px; }
+  .card-remove { opacity: 1; }
 }
 
 @media (max-width: 560px) {

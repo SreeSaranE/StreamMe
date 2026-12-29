@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { Movie, Progress } from '../api.ts';
 import {
   filterAndSortBrowseItems,
@@ -6,11 +6,9 @@ import {
   getMyListItems,
   getRecentlyAdded,
   groupBrowseItems,
-  type BrowseFilter,
-  type BrowseSort,
 } from '../catalog.ts';
-import { BrowseControls } from '../components/BrowseControls.tsx';
 import { BrowseRow, MovieRow } from '../components/MovieCard.tsx';
+import { Link } from '../router.tsx';
 
 interface HomePageProps {
   movies: Movie[];
@@ -20,6 +18,7 @@ interface HomePageProps {
   error: string;
   onFavorite: (movie: Movie) => void;
   onFavoriteGroup: (movies: Movie[], label: string) => void;
+  onClearProgress: (driveFileId: string) => void;
   onSync: () => void;
 }
 
@@ -31,11 +30,9 @@ export default function HomePage({
   error,
   onFavorite,
   onFavoriteGroup,
+  onClearProgress,
   onSync,
 }: HomePageProps) {
-  const [sort, setSort] = useState<BrowseSort>('title');
-  const [filter, setFilter] = useState<BrowseFilter>('all');
-
   const errorBanner = error ? (
     <div className="banner-error" role="alert">
       {error}
@@ -43,13 +40,19 @@ export default function HomePage({
   ) : null;
 
   const continuing = useMemo(() => getContinueWatching(movies, progress), [movies, progress]);
-  const myListItems = useMemo(() => getMyListItems(movies, favorites), [movies, favorites]);
-  const recentlyAdded = useMemo(() => {
-    const recent = getRecentlyAdded(movies);
-    return filter === 'unwatched'
-      ? filterAndSortBrowseItems(recent, { sort: 'recent', filter: 'unwatched', progress })
-      : recent;
-  }, [movies, filter, progress]);
+  const myListItems = useMemo(
+    () =>
+      filterAndSortBrowseItems(getMyListItems(movies, favorites), {
+        sort: 'title',
+        filter: 'unwatched',
+        progress,
+      }),
+    [movies, favorites, progress],
+  );
+  const recentlyAdded = useMemo(
+    () => getRecentlyAdded(movies, 16, { filter: 'unwatched', progress }),
+    [movies, progress],
+  );
 
   const folders = useMemo(
     () => [...new Set(movies.map((m) => m.folder).filter(Boolean))].sort(),
@@ -61,18 +64,18 @@ export default function HomePage({
         folder,
         items: filterAndSortBrowseItems(
           groupBrowseItems(movies.filter((m) => m.folder === folder)),
-          { sort, filter, progress },
+          { sort: 'title', filter: 'unwatched', progress },
         ),
       })),
-    [folders, movies, sort, filter, progress],
+    [folders, movies, progress],
   );
   const rootItems = useMemo(
     () =>
       filterAndSortBrowseItems(
         groupBrowseItems(movies.filter((m) => !m.folder)),
-        { sort, filter, progress },
+        { sort: 'title', filter: 'unwatched', progress },
       ),
-    [movies, sort, filter, progress],
+    [movies, progress],
   );
 
   if (!movies.length && !syncing) {
@@ -100,14 +103,6 @@ export default function HomePage({
   return (
     <div className="page">
       {errorBanner}
-      <div className="browse-bar">
-        <BrowseControls
-          sort={sort}
-          filter={filter}
-          onSortChange={setSort}
-          onFilterChange={setFilter}
-        />
-      </div>
       {hasVisibleRows ? (
         <>
           <MovieRow
@@ -116,6 +111,7 @@ export default function HomePage({
             progress={progress}
             favorites={favorites}
             onFavorite={onFavorite}
+            onClearProgress={onClearProgress}
           />
           <BrowseRow
             title="Recently Added"
@@ -155,11 +151,11 @@ export default function HomePage({
         </>
       ) : (
         <div className="empty-state">
-          <h2>All watched</h2>
-          <p>No unwatched videos match the current filter.</p>
-          <button className="btn" type="button" onClick={() => setFilter('all')}>
-            Show all
-          </button>
+          <h2>All caught up</h2>
+          <p>You have watched everything in your library.</p>
+          <Link to="/history" className="btn">
+            View History
+          </Link>
         </div>
       )}
     </div>

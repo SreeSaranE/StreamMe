@@ -33,6 +33,7 @@ const SUB_EXT = /\.(srt|vtt)$/i;
 const NOISE = /\b(2160p|1080p|720p|480p|4k|bluray|blu-ray|web-?dl|webrip|hdrip|brrip|x26[45]|h\.?26[45]|hevc|hdr)\b.*$/i;
 const SERIES_FOLDER_RE = /^(series|web\s*series|tv|tv\s*shows|shows)$/i;
 const SEASON_FOLDER_RE = /^(?:season|s)\s*(\d+)$/i;
+const EXTRA_FOLDER_RE = /^extras?$/i;
 
 const LANG_MAP: Record<string, { lang: string; label: string }> = {
   en: { lang: 'en', label: 'English' },
@@ -229,11 +230,16 @@ export function parseEpisode(
 ): ParsedEpisode | null {
   const stem = name.replace(/\.[^.]+$/, '');
   const sxe = /\bS(\d{1,2})\s*E(\d{1,3})\b/i.exec(stem) ?? /\b(\d{1,2})x(\d{1,3})\b/i.exec(stem);
+  const extraSeg = subpath.slice(1).find((seg) => EXTRA_FOLDER_RE.test(seg.trim()));
   const seasonSeg = subpath.find((seg) => SEASON_FOLDER_RE.test(seg.trim()));
-  const seasonFromPath = seasonSeg ? Number(SEASON_FOLDER_RE.exec(seasonSeg.trim())![1]) : null;
+  const seasonFromPath = extraSeg
+    ? 0
+    : seasonSeg
+      ? Number(SEASON_FOLDER_RE.exec(seasonSeg.trim())![1])
+      : null;
   const isSeriesFolder = SERIES_FOLDER_RE.test(folder.trim()) && subpath.length >= 1;
 
-  if (!sxe && !seasonFromPath && !isSeriesFolder) return null;
+  if (!sxe && seasonFromPath === null && !isSeriesFolder) return null;
 
   let series_name = '';
   let year: number | null = null;
@@ -256,12 +262,16 @@ export function parseEpisode(
   let episode_title: string | null = null;
 
   if (sxe) {
-    season = Number(sxe[1]);
+    season = extraSeg ? 0 : Number(sxe[1]);
     episode = Number(sxe[2]);
     episode_title = cleanEpisodeTitle(stem.slice(sxe.index + sxe[0].length));
   } else {
-    const epMatch = /\b(?:episode|ep|e)\s*0*(\d{1,3})\b/i.exec(stem);
-    const leadMatch = /^0*(\d{1,3})(?:\s*[-._\s]+(.*))?$/.exec(stem.trim());
+    const epMatch = extraSeg
+      ? /(?:^|[\s._])(?:episode|ep|e)\s*0*(\d{1,3})\b/i.exec(stem)
+      : /\b(?:episode|ep|e)\s*0*(\d{1,3})\b/i.exec(stem);
+    const leadMatch = extraSeg
+      ? /^0*(\d{1,3})(?:\s*[-_]\s*|\.\s+)(.+)$/.exec(stem.trim())
+      : /^0*(\d{1,3})(?:\s*[-._\s]+(.*))?$/.exec(stem.trim());
     if (epMatch) {
       episode = Number(epMatch[1]);
       episode_title = cleanEpisodeTitle(stem.slice(epMatch.index + epMatch[0].length));

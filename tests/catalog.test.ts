@@ -3,6 +3,7 @@ import type { Movie, Progress } from '../src/api.ts';
 import {
   filterAndSortBrowseItems,
   formatEpisodeCode,
+  formatSeasonLabel,
   formatYearRange,
   getContinueWatching,
   getMyListItems,
@@ -13,6 +14,7 @@ import {
   isGroupFavorited,
   sortEpisodes,
   sortMoviesChronologically,
+  sortSeasons,
 } from '../src/catalog.ts';
 
 function makeMovie(overrides: Partial<Movie>): Movie {
@@ -211,5 +213,59 @@ describe('catalog helpers', () => {
         i.kind === 'movie' ? i.movie.drive_file_id : i.name,
       ),
     ).toEqual(['b', 'c']);
+    expect(
+      getRecentlyAdded([mA, mB, mC], 2, { filter: 'unwatched', progress }).map((i) =>
+        i.kind === 'movie' ? i.movie.drive_file_id : i.name,
+      ),
+    ).toEqual(['c', 'a']);
+  });
+
+  it('handles Extra (season 0) labels, sorting, grouping, and next-episode logic', () => {
+    expect(formatSeasonLabel(1)).toBe('Season 1');
+    expect(formatSeasonLabel(0)).toBe('Extra');
+    expect(formatEpisodeCode(0, null)).toBe('Extra');
+    expect(formatEpisodeCode(0, 1)).toBe('Extra 01');
+    expect(sortSeasons([0, 2, 1])).toEqual([1, 2, 0]);
+
+    const s1e1 = makeMovie({ drive_file_id: 's1e1', title: 'Ep 1', kind: 'episode', series_name: 'Ben 10', season: 1, episode: 1 });
+    const s1e2 = makeMovie({ drive_file_id: 's1e2', title: 'Ep 2', kind: 'episode', series_name: 'Ben 10', season: 1, episode: 2 });
+    const s2e1 = makeMovie({ drive_file_id: 's2e1', title: 'Ep 1', kind: 'episode', series_name: 'Ben 10', season: 2, episode: 1 });
+    const exNum = makeMovie({ drive_file_id: 'ex1', title: 'OVA', kind: 'episode', series_name: 'Ben 10', season: 0, episode: 1 });
+    const exB = makeMovie({ drive_file_id: 'exB', title: 'Race Against Time', kind: 'episode', series_name: 'Ben 10', season: 0, episode: null });
+    const exA = makeMovie({ drive_file_id: 'exA', title: 'Destroy All Aliens', kind: 'episode', series_name: 'Ben 10', season: 0, episode: null });
+
+    const all = [exB, s2e1, exA, s1e2, exNum, s1e1];
+    expect(sortEpisodes(all).map((e) => e.drive_file_id)).toEqual([
+      's1e1',
+      's1e2',
+      's2e1',
+      'ex1',
+      'exA',
+      'exB',
+    ]);
+
+    const grouped = groupBrowseItems(all);
+    const ser = grouped.find((i) => i.kind === 'series');
+    expect(ser?.kind).toBe('series');
+    if (ser?.kind === 'series') {
+      expect(ser.seasons).toEqual([1, 2, 0]);
+    }
+
+    // Defaults to S01E01 even with extras present.
+    expect(getNextSeriesEpisode(all, {})?.drive_file_id).toBe('s1e1');
+    // Resumes an in-progress extra.
+    expect(
+      getNextSeriesEpisode(all, {
+        exA: makeProgress('exA', '2026-01-01T02:00:00Z', false),
+        s1e1: makeProgress('s1e1', '2026-01-01T01:00:00Z', true),
+      })?.drive_file_id,
+    ).toBe('exA');
+    // Completing an extra movie mid-season still advances regular episodes.
+    expect(
+      getNextSeriesEpisode(all, {
+        s1e1: makeProgress('s1e1', '2026-01-01T01:00:00Z', true),
+        exA: makeProgress('exA', '2026-01-01T02:00:00Z', true),
+      })?.drive_file_id,
+    ).toBe('s1e2');
   });
 });

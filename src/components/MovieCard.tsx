@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { posterSrc, type Movie, type Progress } from '../api.ts';
 import {
+  EXTRA_SEASON,
   formatEpisodeCode,
   formatYearRange,
   isEpisode,
+  isExtraEpisode,
   isGroupFavorited,
   type BrowseItem,
   type CollectionItem,
@@ -55,9 +57,10 @@ interface MovieCardProps {
   progress?: Progress;
   liked: boolean;
   onFavorite: (movie: Movie) => void;
+  onClearProgress?: (driveFileId: string) => void;
 }
 
-function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps) {
+function MovieCard({ movie, progress, liked, onFavorite, onClearProgress }: MovieCardProps) {
   const pct =
     progress && progress.duration_seconds > 0
       ? Math.min(100, Math.round((progress.position_seconds / progress.duration_seconds) * 100))
@@ -80,6 +83,17 @@ function MovieCard({ movie, progress, liked, onFavorite }: MovieCardProps) {
             </div>
           )}
         </Link>
+        {progress && onClearProgress && (
+          <button
+            className="card-remove"
+            type="button"
+            title="Remove from watch history"
+            aria-label={`Remove ${displayTitle} from watch history`}
+            onClick={() => onClearProgress(movie.drive_file_id)}
+          >
+            <Icon name="x" size={14} />
+          </button>
+        )}
         <button
           className={liked ? 'card-fav liked' : 'card-fav'}
           type="button"
@@ -152,14 +166,26 @@ function SeriesCard({
   liked: boolean;
   onFavoriteGroup?: (movies: Movie[], label: string) => void;
 }) {
-  const sCount = item.seasons.length;
-  const eCount = item.episodes.length;
-  const epLabel = `${eCount} ep`;
-  const badge = sCount > 1 ? `${sCount} seasons` : epLabel;
-  const meta =
-    sCount > 1
-      ? `${sCount} seasons · ${eCount} episodes`
-      : `${eCount} episode${eCount === 1 ? '' : 's'}`;
+  const regularSeasons = item.seasons.filter((s) => s !== EXTRA_SEASON).length;
+  const extraCount = item.episodes.filter(isExtraEpisode).length;
+  const regularEpCount = item.episodes.length - extraCount;
+  const badge =
+    regularSeasons > 1
+      ? `${regularSeasons} seasons`
+      : regularEpCount > 0
+        ? `${regularEpCount} ep`
+        : `${extraCount} extra`;
+  const metaParts: string[] = [];
+  if (regularSeasons > 1) {
+    metaParts.push(`${regularSeasons} seasons`);
+    metaParts.push(extraCount > 0 ? `${regularEpCount} ep` : `${regularEpCount} episodes`);
+  } else if (regularEpCount > 0) {
+    metaParts.push(`${regularEpCount} episode${regularEpCount === 1 ? '' : 's'}`);
+  }
+  if (extraCount > 0) {
+    metaParts.push(`${extraCount} extra${extraCount === 1 ? '' : 's'}`);
+  }
+  const meta = metaParts.join(' · ');
 
   return (
     <article className="card">
@@ -237,9 +263,17 @@ interface MovieRowProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   onFavorite: (movie: Movie) => void;
+  onClearProgress?: (driveFileId: string) => void;
 }
 
-export function MovieRow({ title, list, progress, favorites, onFavorite }: MovieRowProps) {
+export function MovieRow({
+  title,
+  list,
+  progress,
+  favorites,
+  onFavorite,
+  onClearProgress,
+}: MovieRowProps) {
   if (!list.length) return null;
   return (
     <section className="row-sec">
@@ -252,6 +286,7 @@ export function MovieRow({ title, list, progress, favorites, onFavorite }: Movie
             progress={progress[movie.drive_file_id]}
             liked={favorites.has(movie.drive_file_id)}
             onFavorite={onFavorite}
+            onClearProgress={onClearProgress}
           />
         ))}
       </div>
@@ -264,9 +299,16 @@ interface MovieGridProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   onFavorite: (movie: Movie) => void;
+  onClearProgress?: (driveFileId: string) => void;
 }
 
-export function MovieGrid({ list, progress, favorites, onFavorite }: MovieGridProps) {
+export function MovieGrid({
+  list,
+  progress,
+  favorites,
+  onFavorite,
+  onClearProgress,
+}: MovieGridProps) {
   return (
     <div className="grid">
       {list.map((movie) => (
@@ -276,6 +318,7 @@ export function MovieGrid({ list, progress, favorites, onFavorite }: MovieGridPr
           progress={progress[movie.drive_file_id]}
           liked={favorites.has(movie.drive_file_id)}
           onFavorite={onFavorite}
+          onClearProgress={onClearProgress}
         />
       ))}
     </div>
