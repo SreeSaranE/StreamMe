@@ -1,7 +1,7 @@
 import type { AudioTrackOption, Movie, Progress } from '../../api.ts';
 import type { PlaybackSpeed, Preferences } from '../../preferences.ts';
 
-export interface NativeAudioTrack {
+interface NativeAudioTrack {
   id: string;
   kind: string;
   label: string;
@@ -9,7 +9,7 @@ export interface NativeAudioTrack {
   enabled: boolean;
 }
 
-export interface NativeAudioTrackList {
+interface NativeAudioTrackList {
   readonly length: number;
   readonly [index: number]: NativeAudioTrack;
   addEventListener?: (type: string, listener: EventListenerOrEventListenerObject) => void;

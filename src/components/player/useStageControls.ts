@@ -2,10 +2,34 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent, type Pointer
 import {
   getTapSkipZone,
   isTouchPointer,
+  lockLandscapeOrientation,
   resolveVideoSurfaceTap,
+  shouldLockLandscapeOnFullscreen,
+  unlockScreenOrientation,
+  type LockableScreenOrientation,
   type TapSkipZone,
 } from '../../playback.ts';
 import type { WebkitVideoElement } from './types.ts';
+
+interface FullscreenDocument extends Document {
+  webkitFullscreenElement?: Element | null;
+  webkitExitFullscreen?: () => Promise<void> | void;
+}
+
+interface FullscreenStageElement extends HTMLDivElement {
+  webkitRequestFullscreen?: () => Promise<void> | void;
+}
+
+function getFullscreenElement(): Element | null {
+  const doc = document as FullscreenDocument;
+  return doc.fullscreenElement ?? doc.webkitFullscreenElement ?? null;
+}
+
+function getScreenOrientation(): LockableScreenOrientation | undefined {
+  return typeof screen !== 'undefined'
+    ? (screen.orientation as LockableScreenOrientation | undefined)
+    : undefined;
+}
 
 interface UseStageControlsOptions {
   movieId: string;
@@ -28,6 +52,8 @@ export function useStageControls({
   const volHudTimerRef = useRef<number | undefined>(undefined);
   const lastTouchTapRef = useRef<{ time: number; zone: TapSkipZone }>({ time: 0, zone: 'center' });
   const lastPointerTypeRef = useRef<string>('mouse');
+  const orientationLockedRef = useRef(false);
+  const orientationLockPendingRef = useRef(false);
 
   const [controlsVisible, setControlsVisible] = useState(true);
   const [touchMode, setTouchMode] = useState<boolean>(
@@ -115,11 +141,51 @@ export function useStageControls({
     };
   }, [isScrubbing, scheduleHide]);
 
+  const unlockLandscapeIfLocked = useCallback(() => {
+    if (!orientationLockedRef.current) return;
+    orientationLockedRef.current = false;
+    unlockScreenOrientation(getScreenOrientation());
+  }, []);
+
+  const lockLandscapeIfMobile = useCallback(() => {
+    if (orientationLockedRef.current || orientationLockPendingRef.current) return;
+    const shouldLock = shouldLockLandscapeOnFullscreen({
+      touchMode: touchMode || isTouchPointer(lastPointerTypeRef.current),
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+    });
+    if (!shouldLock) return;
+    orientationLockPendingRef.current = true;
+    void lockLandscapeOrientation(getScreenOrientation()).then((locked) => {
+      orientationLockPendingRef.current = false;
+      if (!locked) return;
+      if (stageRef.current && getFullscreenElement() === stageRef.current) {
+        orientationLockedRef.current = true;
+      } else {
+        unlockScreenOrientation(getScreenOrientation());
+      }
+    });
+  }, [stageRef, touchMode]);
+
   useEffect(() => {
-    const onFsChange = () => setIsFullscreen(document.fullscreenElement === stageRef.current);
+    const onFsChange = () => {
+      const fsActive = getFullscreenElement() === stageRef.current;
+      setIsFullscreen(fsActive);
+      if (fsActive) {
+        lockLandscapeIfMobile();
+      } else {
+        unlockLandscapeIfLocked();
+      }
+    };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, [stageRef]);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+    };
+  }, [stageRef, lockLandscapeIfMobile, unlockLandscapeIfLocked]);
+
+  useEffect(() => () => unlockLandscapeIfLocked(), [unlockLandscapeIfLocked]);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -129,18 +195,32 @@ export function useStageControls({
   }, [menuOpen, closeMenus]);
 
   const toggleFullscreen = useCallback(() => {
-    const stage = stageRef.current;
+    const doc = document as FullscreenDocument;
+    const stage = stageRef.current as FullscreenStageElement | null;
     const v = videoRef.current;
-    if (document.fullscreenElement) {
-      document.exitFullscreen?.().catch(() => {});
+    if (getFullscreenElement()) {
+      unlockLandscapeIfLocked();
+      if (doc.exitFullscreen) {
+        doc.exitFullscreen().catch(() => {});
+      } else if (doc.webkitExitFullscreen) {
+        Promise.resolve(doc.webkitExitFullscreen()).catch(() => {});
+      }
     } else if (stage?.requestFullscreen) {
-      stage.requestFullscreen().catch(() => {
-        v?.webkitEnterFullscreen?.();
-      });
+      Promise.resolve(stage.requestFullscreen())
+        .then(() => lockLandscapeIfMobile())
+        .catch(() => {
+          v?.webkitEnterFullscreen?.();
+        });
+    } else if (stage?.webkitRequestFullscreen) {
+      Promise.resolve(stage.webkitRequestFullscreen())
+        .then(() => lockLandscapeIfMobile())
+        .catch(() => {
+          v?.webkitEnterFullscreen?.();
+        });
     } else {
       v?.webkitEnterFullscreen?.();
     }
-  }, [stageRef, videoRef]);
+  }, [stageRef, videoRef, lockLandscapeIfMobile, unlockLandscapeIfLocked]);
 
   const onStagePointerDownCapture = useCallback((e: PointerEvent<HTMLDivElement>) => {
     const pt = e.pointerType || 'mouse';

@@ -32,7 +32,8 @@ export function usePlayerKeyboard({
         if (target.tagName !== 'INPUT' || (target as HTMLInputElement).type !== 'range') return;
       }
       if (e.key === 'Escape') {
-        if (document.fullscreenElement) return;
+        const doc = document as Document & { webkitFullscreenElement?: Element | null };
+        if (doc.fullscreenElement || doc.webkitFullscreenElement) return;
         onClose();
       } else if (e.code === 'Space' || e.key.toLowerCase() === 'k') {
         e.preventDefault();

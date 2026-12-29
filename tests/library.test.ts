@@ -24,6 +24,7 @@ import {
   isInternalAudioPause,
   isPlayerBuffering,
   isTouchPointer,
+  lockLandscapeOrientation,
   onAudioError,
   onAudioReady,
   onAudioWaiting,
@@ -33,9 +34,11 @@ import {
   resolveSubtitles,
   resolveVideoSurfaceTap,
   resumeAt,
+  shouldLockLandscapeOnFullscreen,
   shouldShowUpNextPrompt,
   srtToVtt,
   stepVolume,
+  unlockScreenOrientation,
 } from '../src/playback.ts';
 import { DEFAULT_PREFERENCES, resolveTheme } from '../src/preferences.ts';
 import { buildGoogleFontsUrl, FONT_CONFIG } from '../src/typography.ts';
@@ -667,6 +670,75 @@ describe('mobile touch player helpers', () => {
     expect(shouldShowUpNextPrompt(10, 20, true, false, false)).toBe(false);
     expect(shouldShowUpNextPrompt(20, 20, true, false, true)).toBe(true);
     expect(shouldShowUpNextPrompt(120, 120, false, false, true)).toBe(false);
+  });
+
+  it('decides whether to lock landscape on fullscreen for mobile vs desktop', () => {
+    expect(
+      shouldLockLandscapeOnFullscreen({ touchMode: true, viewportWidth: 1280, viewportHeight: 800 }),
+    ).toBe(true);
+    expect(
+      shouldLockLandscapeOnFullscreen({ touchMode: false, viewportWidth: 900, viewportHeight: 700 }),
+    ).toBe(true);
+    expect(
+      shouldLockLandscapeOnFullscreen({ touchMode: false, viewportWidth: 390, viewportHeight: 844 }),
+    ).toBe(true);
+    expect(
+      shouldLockLandscapeOnFullscreen({ touchMode: false, viewportWidth: 901, viewportHeight: 700 }),
+    ).toBe(false);
+    expect(
+      shouldLockLandscapeOnFullscreen({ touchMode: false, viewportWidth: 0, viewportHeight: 700 }),
+    ).toBe(false);
+    expect(
+      shouldLockLandscapeOnFullscreen({ touchMode: false, viewportWidth: Number.NaN, viewportHeight: 700 }),
+    ).toBe(false);
+    expect(
+      shouldLockLandscapeOnFullscreen({ touchMode: true, viewportWidth: 0, viewportHeight: 0 }),
+    ).toBe(true);
+  });
+
+  it('locks landscape orientation safely and reports success/failure', async () => {
+    const calls: string[] = [];
+    expect(
+      await lockLandscapeOrientation({
+        lock: async (orientation) => {
+          calls.push(orientation);
+        },
+      }),
+    ).toBe(true);
+    expect(calls).toEqual(['landscape']);
+
+    expect(
+      await lockLandscapeOrientation({
+        lock: async () => {
+          throw new Error('NotSupportedError');
+        },
+      }),
+    ).toBe(false);
+
+    expect(await lockLandscapeOrientation(undefined)).toBe(false);
+    expect(await lockLandscapeOrientation(null)).toBe(false);
+    expect(await lockLandscapeOrientation({})).toBe(false);
+  });
+
+  it('unlocks screen orientation safely even when missing or throwing', () => {
+    let unlocked = 0;
+    unlockScreenOrientation({
+      unlock: () => {
+        unlocked += 1;
+      },
+    });
+    expect(unlocked).toBe(1);
+
+    expect(() =>
+      unlockScreenOrientation({
+        unlock: () => {
+          throw new Error('InvalidStateError');
+        },
+      }),
+    ).not.toThrow();
+    expect(() => unlockScreenOrientation(undefined)).not.toThrow();
+    expect(() => unlockScreenOrientation(null)).not.toThrow();
+    expect(() => unlockScreenOrientation({})).not.toThrow();
   });
 });
 
