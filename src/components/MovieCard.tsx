@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import { posterSrc, type Movie, type Progress } from '../api.ts';
 import {
+  EXTRA_SEASON,
   formatEpisodeCode,
   formatYearRange,
   isEpisode,
+  isExtraEpisode,
   isGroupFavorited,
   type BrowseItem,
   type CollectionItem,
@@ -164,14 +166,26 @@ function SeriesCard({
   liked: boolean;
   onFavoriteGroup?: (movies: Movie[], label: string) => void;
 }) {
-  const sCount = item.seasons.length;
-  const eCount = item.episodes.length;
-  const epLabel = `${eCount} ep`;
-  const badge = sCount > 1 ? `${sCount} seasons` : epLabel;
-  const meta =
-    sCount > 1
-      ? `${sCount} seasons · ${eCount} episodes`
-      : `${eCount} episode${eCount === 1 ? '' : 's'}`;
+  const regularSeasons = item.seasons.filter((s) => s !== EXTRA_SEASON).length;
+  const extraCount = item.episodes.filter(isExtraEpisode).length;
+  const regularEpCount = item.episodes.length - extraCount;
+  const badge =
+    regularSeasons > 1
+      ? `${regularSeasons} seasons`
+      : regularEpCount > 0
+        ? `${regularEpCount} ep`
+        : `${extraCount} extra`;
+  const metaParts: string[] = [];
+  if (regularSeasons > 1) {
+    metaParts.push(`${regularSeasons} seasons`);
+    metaParts.push(extraCount > 0 ? `${regularEpCount} ep` : `${regularEpCount} episodes`);
+  } else if (regularEpCount > 0) {
+    metaParts.push(`${regularEpCount} episode${regularEpCount === 1 ? '' : 's'}`);
+  }
+  if (extraCount > 0) {
+    metaParts.push(`${extraCount} extra${extraCount === 1 ? '' : 's'}`);
+  }
+  const meta = metaParts.join(' · ');
 
   return (
     <article className="card">

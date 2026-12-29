@@ -139,6 +139,64 @@ describe('toMovies', () => {
 
     expect(parseEpisode('Arrival (2016).mp4', 'Movies', [])).toBeNull();
   });
+
+  it('parses extra and extras folders as season 0 across cartoons, anime, and series', () => {
+    expect(
+      parseEpisode('Secret of the Omnitrix (2007).mp4', 'Cartoons', ['Ben 10', 'extra']),
+    ).toEqual({
+      series_name: 'Ben 10',
+      year: null,
+      season: 0,
+      episode: null,
+      episode_title: 'Secret of the Omnitrix (2007)',
+      title: 'Secret of the Omnitrix (2007)',
+    });
+
+    expect(
+      parseEpisode('01 - OVA.mp4', 'Anime', ['Attack on Titan (2013)', 'Extras']),
+    ).toEqual({
+      series_name: 'Attack on Titan',
+      year: 2013,
+      season: 0,
+      episode: 1,
+      episode_title: 'OVA',
+      title: 'OVA',
+    });
+
+    expect(
+      parseEpisode('Ben 10 S00E01 Pilot.mp4', 'Series', ['Ben 10', 'extra']),
+    ).toMatchObject({ series_name: 'Ben 10', season: 0, episode: 1, title: 'Pilot' });
+
+    expect(
+      parseEpisode('Ben 10 S01E00 Special.mp4', 'Cartoons', ['Ben 10', 'extra']),
+    ).toMatchObject({ series_name: 'Ben 10', season: 0, episode: 0, title: 'Special' });
+
+    expect(
+      parseEpisode('Recap.mp4', 'Anime', ['Fullmetal Alchemist', 'Season 0']),
+    ).toMatchObject({ series_name: 'Fullmetal Alchemist', season: 0, episode: null, title: 'Recap' });
+
+    expect(
+      parseEpisode('300 (2006).mp4', 'Cartoons', ['Ben 10', 'extra']),
+    ).toMatchObject({ season: 0, episode: null, title: '300 (2006)' });
+
+    expect(
+      parseEpisode('5 Centimeters per Second (2007).mp4', 'Anime', ['Shinkai', 'extra']),
+    ).toMatchObject({ season: 0, episode: null, title: '5 Centimeters per Second (2007)' });
+
+    expect(
+      parseEpisode('300.2006.1080p.mp4', 'Cartoons', ['Ben 10', 'extra']),
+    ).toMatchObject({ season: 0, episode: null, title: '300 2006' });
+
+    expect(
+      parseEpisode('Wall-E 2 (2020).mp4', 'Cartoons', ['Pixar', 'extra']),
+    ).toMatchObject({ season: 0, episode: null, title: 'Wall-E 2 (2020)' });
+
+    expect(
+      parseEpisode('01. OVA.mp4', 'Anime', ['Show', 'extra']),
+    ).toMatchObject({ season: 0, episode: 1, title: 'OVA' });
+
+    expect(parseEpisode('Bonus.mp4', 'Movies', ['Extra'])).toBeNull();
+  });
 });
 
 describe('playback', () => {
@@ -422,6 +480,40 @@ describe('buildMoviesFromFlatDriveList', () => {
 
     expect(byId.get('st11')).toMatchObject({ kind: 'episode', folder: 'Series', series_name: 'Stranger Things', season: 1, episode: 1 });
     expect(byId.get('st22')).toMatchObject({ kind: 'episode', folder: 'Series', series_name: 'Stranger Things', season: 2, episode: 2 });
+  });
+
+  it('groups nested movie subfolders inside extra/ under the parent series as season 0 with sidecars', () => {
+    const allFiles = [
+      folder('root', 'Media'),
+      folder('cartoons', 'Cartoons', ['root']),
+      folder('ben10', 'Ben 10', ['cartoons']),
+      folder('s1', 'Season 1', ['ben10']),
+      file('ep1', 'Ben 10 S01E01.mp4', ['s1']),
+      folder('extra', 'extra', ['ben10']),
+      folder('soto', 'Secret of the Omnitrix (2007)', ['extra']),
+      file('soto_vid', 'Secret of the Omnitrix (2007).mp4', ['soto']),
+      file('soto_sub', 'Secret of the Omnitrix (2007).en.srt', ['soto'], 'text/plain', '120'),
+    ];
+
+    const rows = buildMoviesFromFlatDriveList(allFiles);
+    const byId = new Map(rows.map((r) => [r.drive_file_id, r]));
+
+    expect(byId.get('ep1')).toMatchObject({
+      kind: 'episode',
+      folder: 'Cartoons',
+      series_name: 'Ben 10',
+      season: 1,
+      episode: 1,
+    });
+    expect(byId.get('soto_vid')).toMatchObject({
+      kind: 'episode',
+      folder: 'Cartoons',
+      series_name: 'Ben 10',
+      season: 0,
+      episode: null,
+      title: 'Secret of the Omnitrix (2007)',
+      subtitle_file_id: 'soto_sub',
+    });
   });
 
   it('prefers top-level Media when a nested subfolder is also named media', () => {

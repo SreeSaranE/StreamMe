@@ -23,10 +23,28 @@ export type BrowseItem =
   | CollectionItem
   | SeriesItem;
 
+export const EXTRA_SEASON = 0;
+
 export const isEpisode = (m: Movie): boolean => m.kind === 'episode';
+
+export const isExtraEpisode = (m: Pick<Movie, 'season'>): boolean => m.season === EXTRA_SEASON;
+
+export function formatSeasonLabel(season: number): string {
+  return season === EXTRA_SEASON ? 'Extra' : `Season ${season}`;
+}
+
+export function sortSeasons(seasons: number[]): number[] {
+  return [...seasons].sort((a, b) => {
+    if (a === b) return 0;
+    if (a === EXTRA_SEASON) return 1;
+    if (b === EXTRA_SEASON) return -1;
+    return a - b;
+  });
+}
 
 export function formatEpisodeCode(season?: number | null, episode?: number | null): string {
   const pad = (n: number) => String(n).padStart(2, '0');
+  if (season === EXTRA_SEASON) return episode != null ? `Extra ${pad(episode)}` : 'Extra';
   if (season != null && episode != null) return `S${pad(season)}E${pad(episode)}`;
   if (season != null) return `S${pad(season)}`;
   if (episode != null) return `E${pad(episode)}`;
@@ -56,7 +74,11 @@ export function sortEpisodes(episodes: Movie[]): Movie[] {
   return [...episodes].sort((a, b) => {
     const sa = a.season ?? 1;
     const sb = b.season ?? 1;
-    if (sa !== sb) return sa - sb;
+    if (sa !== sb) {
+      if (sa === EXTRA_SEASON) return 1;
+      if (sb === EXTRA_SEASON) return -1;
+      return sa - sb;
+    }
     const ea = a.episode ?? Number.POSITIVE_INFINITY;
     const eb = b.episode ?? Number.POSITIVE_INFINITY;
     if (ea !== eb) return ea - eb;
@@ -95,7 +117,7 @@ export function groupBrowseItems(movies: Movie[]): BrowseItem[] {
 
   for (const bucket of seriesBuckets.values()) {
     const episodes = sortEpisodes(bucket.list);
-    const seasons = [...new Set(episodes.map((e) => e.season ?? 1))].sort((a, b) => a - b);
+    const seasons = sortSeasons([...new Set(episodes.map((e) => e.season ?? 1))]);
     const posterMovie = episodes.find(hasPoster) ?? episodes[0];
     const overview = episodes.find((e) => e.series_overview?.trim())?.series_overview ?? null;
     items.push({
@@ -215,7 +237,9 @@ export function getNextSeriesEpisode(
     );
   if (inProgress.length) return inProgress[0];
 
-  const completed = ordered
+  const regular = ordered.filter((ep) => !isExtraEpisode(ep));
+  const pool = regular.length ? regular : ordered;
+  const completed = pool
     .filter((ep) => progress[ep.drive_file_id]?.completed)
     .sort((a, b) =>
       (progress[b.drive_file_id]?.updated_at ?? '').localeCompare(
@@ -223,13 +247,13 @@ export function getNextSeriesEpisode(
       ),
     );
   if (completed.length) {
-    const lastIdx = ordered.findIndex((ep) => ep.drive_file_id === completed[0].drive_file_id);
-    if (lastIdx >= 0 && lastIdx + 1 < ordered.length) {
-      return ordered[lastIdx + 1];
+    const lastIdx = pool.findIndex((ep) => ep.drive_file_id === completed[0].drive_file_id);
+    if (lastIdx >= 0 && lastIdx + 1 < pool.length) {
+      return pool[lastIdx + 1];
     }
   }
 
-  return ordered[0];
+  return pool[0];
 }
 
 export type BrowseSort = 'title' | 'recent' | 'year';

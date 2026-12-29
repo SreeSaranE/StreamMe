@@ -1,11 +1,15 @@
 import { useEffect, useMemo, useState } from 'react';
 import { posterSrc, type Movie, type Progress } from '../api.ts';
 import {
+  EXTRA_SEASON,
   formatEpisodeCode,
+  formatSeasonLabel,
   getNextSeriesEpisode,
   isEpisode,
+  isExtraEpisode,
   isGroupFavorited,
   sortEpisodes,
+  sortSeasons,
 } from '../catalog.ts';
 import { Icon } from '../components/Icons.tsx';
 import { formatDuration } from '../playback.ts';
@@ -42,7 +46,7 @@ export default function SeriesPage({
   );
 
   const seasons = useMemo(
-    () => [...new Set(episodes.map((e) => e.season ?? 1))].sort((a, b) => a - b),
+    () => sortSeasons([...new Set(episodes.map((e) => e.season ?? 1))]),
     [episodes],
   );
 
@@ -96,15 +100,27 @@ export default function SeriesPage({
   const posterMovie = episodes.find((e) => posterSrc(e)) ?? episodes[0];
   const poster = posterSrc(posterMovie);
   const overview = episodes.find((e) => e.series_overview?.trim())?.series_overview ?? null;
-  const metaParts = [
-    seasons.length > 1 ? `${seasons.length} seasons` : '1 season',
-    `${episodes.length} episode${episodes.length === 1 ? '' : 's'}`,
-  ];
+  const regularSeasons = seasons.filter((s) => s !== EXTRA_SEASON);
+  const extraCount = episodes.filter(isExtraEpisode).length;
+  const regularEpCount = episodes.length - extraCount;
+  const metaParts: string[] = [];
+  if (regularSeasons.length > 0) {
+    metaParts.push(`${regularSeasons.length} season${regularSeasons.length === 1 ? '' : 's'}`);
+    metaParts.push(`${regularEpCount} episode${regularEpCount === 1 ? '' : 's'}`);
+  }
+  if (extraCount > 0) {
+    metaParts.push(`${extraCount} extra${extraCount === 1 ? '' : 's'}`);
+  }
   const seasonEpisodes = episodes.filter((e) => (e.season ?? 1) === activeSeason);
   const nextProgress = nextEpisode ? progress[nextEpisode.drive_file_id] : undefined;
   const seriesLiked = isGroupFavorited(episodes, favorites);
+  const nextLabel = nextEpisode
+    ? isExtraEpisode(nextEpisode) && nextEpisode.episode == null
+      ? nextEpisode.title
+      : formatEpisodeCode(nextEpisode.season, nextEpisode.episode) || nextEpisode.title
+    : '';
   const ctaLabel = nextEpisode
-    ? `${nextProgress && !nextProgress.completed ? 'Continue' : 'Play'} ${formatEpisodeCode(nextEpisode.season, nextEpisode.episode) || nextEpisode.title}`
+    ? `${nextProgress && !nextProgress.completed ? 'Continue' : 'Play'} ${nextLabel}`
     : 'Play';
 
   return (
@@ -167,7 +183,7 @@ export default function SeriesPage({
                 className={activeSeason === s ? 'active' : ''}
                 onClick={() => setActiveSeason(s)}
               >
-                Season {s}
+                {formatSeasonLabel(s)}
               </button>
             ))}
           </div>
@@ -175,7 +191,7 @@ export default function SeriesPage({
       )}
 
       <div className="episode-list">
-        {seasonEpisodes.map((ep) => {
+        {seasonEpisodes.map((ep, idx) => {
           const p = progress[ep.drive_file_id];
           const pct =
             p && p.duration_seconds > 0
@@ -183,7 +199,11 @@ export default function SeriesPage({
               : 0;
           const liked = favorites.has(ep.drive_file_id);
           const epCode =
-            ep.episode != null ? `E${String(ep.episode).padStart(2, '0')}` : formatEpisodeCode(ep.season, ep.episode);
+            ep.episode != null
+              ? `E${String(ep.episode).padStart(2, '0')}`
+              : isExtraEpisode(ep)
+                ? String(idx + 1).padStart(2, '0')
+                : formatEpisodeCode(ep.season, ep.episode);
           const dur = formatDuration(ep.duration_seconds);
           const status = p?.completed ? 'Watched' : p ? `${pct}%` : '';
           const meta = [dur, status].filter(Boolean).join(' · ');
