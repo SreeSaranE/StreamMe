@@ -1,9 +1,23 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Component,
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import type { Session } from '@supabase/supabase-js';
 import {
   ApiError,
   fetchAllRows,
   getDriveToken,
+  MOVIE_SELECT_COLUMNS,
+  PROGRESS_SELECT_COLUMNS,
+  runStartup,
+  SERIES_SELECT_COLUMNS,
   setAuthToken,
   signOut,
   startStreaming,
@@ -11,7 +25,9 @@ import {
   syncLibrary,
   type Movie,
   type Progress,
+  type SeriesMeta,
 } from './api.ts';
+import { hydrateSeriesMetadata } from './catalog.ts';
 import Layout from './components/Layout.tsx';
 import CollectionPage from './pages/CollectionPage.tsx';
 import FolderPage from './pages/FolderPage.tsx';
@@ -21,8 +37,6 @@ import MyListPage from './pages/MyListPage.tsx';
 import NotFoundPage from './pages/NotFoundPage.tsx';
 import SearchPage from './pages/SearchPage.tsx';
 import SeriesPage from './pages/SeriesPage.tsx';
-import SettingsPage from './pages/SettingsPage.tsx';
-import WatchPage from './pages/WatchPage.tsx';
 import {
   applyPreferencesToDom,
   loadPreferences,
@@ -30,6 +44,64 @@ import {
   type Preferences,
 } from './preferences.ts';
 import { useRoute } from './router.tsx';
+
+const loadWatchPage = () => import('./pages/WatchPage.tsx');
+let watchPagePrefetched = false;
+const WatchPage = lazy(loadWatchPage);
+const SettingsPage = lazy(() => import('./pages/SettingsPage.tsx'));
+
+interface RouteErrorBoundaryProps {
+  resetKey: string;
+  fullScreen?: boolean;
+  children: ReactNode;
+}
+
+class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, { hasError: boolean }> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  componentDidUpdate(prevProps: RouteErrorBoundaryProps) {
+    if (this.state.hasError && prevProps.resetKey !== this.props.resetKey) {
+      this.setState({ hasError: false });
+    }
+  }
+
+  render() {
+    if (!this.state.hasError) return this.props.children;
+    const content = (
+      <>
+        <h2 className="sentence">Failed to load page</h2>
+        <p>The app may have been updated or your connection dropped. Reload to continue.</p>
+        <div className="auth-actions">
+          <button className="btn btn-pri" type="button" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+          <button className="btn" type="button" onClick={() => this.setState({ hasError: false })}>
+            Retry
+          </button>
+        </div>
+      </>
+    );
+    if (this.props.fullScreen) {
+      return (
+        <main className="auth-screen">
+          <div className="auth-card">
+            <div className="auth-mark" aria-hidden="true">S</div>
+            {content}
+          </div>
+        </main>
+      );
+    }
+    return (
+      <div className="page">
+        <div className="empty-state">{content}</div>
+      </div>
+    );
+  }
+}
 
 export default function App() {
   const [session, setSession] = useState<Session | null>();
@@ -132,6 +204,26 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
 
   useEffect(() => () => window.clearTimeout(toastTimerRef.current), []);
 
+  useEffect(() => {
+    if (!ready || route.name === 'watch' || watchPagePrefetched) return;
+    const prefetch = () => {
+      watchPagePrefetched = true;
+      loadWatchPage().catch(() => {
+        watchPagePrefetched = false;
+      });
+    };
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
+    if (typeof win.requestIdleCallback === 'function') {
+      const id = win.requestIdleCallback(prefetch, { timeout: 2000 });
+      return () => win.cancelIdleCallback?.(id);
+    }
+    const id = window.setTimeout(prefetch, 200);
+    return () => window.clearTimeout(id);
+  }, [ready, route.name]);
+
   // Update document title to match the active route.
   useEffect(() => {
     switch (route.name) {
@@ -174,19 +266,23 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     }
   }, [route, movies]);
 
-  const load = useCallback(async () => {
-    const [movieRows, progressRows, favoriteRows] = await Promise.all([
+  const fetchLibrary = useCallback(async () => {
+    const [movieRows, progressRows, favoriteRows, seriesRows] = await Promise.all([
       fetchAllRows<Movie>((from, to) =>
         supabase
           .from('movies')
-          .select('*')
+          .select(MOVIE_SELECT_COLUMNS)
           .eq('available', true)
           .order('title')
           .order('drive_file_id')
           .range(from, to),
       ),
       fetchAllRows<Progress>((from, to) =>
-        supabase.from('watch_progress').select('*').order('drive_file_id').range(from, to),
+        supabase
+          .from('watch_progress')
+          .select(PROGRESS_SELECT_COLUMNS)
+          .order('drive_file_id')
+          .range(from, to),
       ),
       fetchAllRows<{ drive_file_id: string }>((from, to) =>
         supabase
@@ -195,12 +291,28 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           .order('drive_file_id')
           .range(from, to),
       ),
+      fetchAllRows<SeriesMeta>((from, to) =>
+        supabase
+          .from('series')
+          .select(SERIES_SELECT_COLUMNS)
+          .order('series_key')
+          .range(from, to),
+      ),
     ]);
-    setMovies(movieRows);
-    setProgress(Object.fromEntries(progressRows.map((r) => [r.drive_file_id, r])));
-    setFavorites(new Set(favoriteRows.map((r) => r.drive_file_id)));
-    return movieRows;
+    return {
+      movies: hydrateSeriesMetadata(movieRows, seriesRows),
+      progress: Object.fromEntries(progressRows.map((r) => [r.drive_file_id, r])),
+      favorites: new Set(favoriteRows.map((r) => r.drive_file_id)),
+    };
   }, []);
+
+  const load = useCallback(async () => {
+    const data = await fetchLibrary();
+    setMovies(data.movies);
+    setProgress(data.progress);
+    setFavorites(data.favorites);
+    return data.movies;
+  }, [fetchLibrary]);
 
   const sync = useCallback(
     async (showToast = true, refreshMetadata = false) => {
@@ -228,10 +340,16 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     setDenied(false);
     (async () => {
       try {
-        await getDriveToken();
-        await startStreaming();
-        const current = await load();
+        const { movies: current, progress: loadedProgress, favorites: loadedFavorites } =
+          await runStartup({
+            getDriveToken,
+            startStreaming,
+            fetchLibrary,
+          });
         if (cancelled) return;
+        setMovies(current);
+        setProgress(loadedProgress);
+        setFavorites(loadedFavorites);
         setReady(true);
         const intervalMin = syncIntervalRef.current;
         if (intervalMin > 0) {
@@ -247,7 +365,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     return () => {
       cancelled = true;
     };
-  }, [load, sync, retryCount]);
+  }, [fetchLibrary, sync, retryCount]);
 
   const toggleFavorite = useCallback(
     async (movie: Movie) => {
@@ -413,16 +531,29 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
   if (route.name === 'watch') {
     return (
       <>
-        <WatchPage
-          id={route.id}
-          movies={movies}
-          progress={progress}
-          favorites={favorites}
-          prefs={prefs}
-          onProgress={(p) => setProgress((all) => ({ ...all, [p.drive_file_id]: p }))}
-          onClearProgress={clearProgress}
-          onFavorite={toggleFavorite}
-        />
+        <RouteErrorBoundary resetKey={`watch:${route.id}`} fullScreen>
+          <Suspense
+            fallback={
+              <main className="auth-screen">
+                <div className="auth-card">
+                  <div className="spinner" aria-label="Loading" />
+                  <p>Loading…</p>
+                </div>
+              </main>
+            }
+          >
+            <WatchPage
+              id={route.id}
+              movies={movies}
+              progress={progress}
+              favorites={favorites}
+              prefs={prefs}
+              onProgress={(p) => setProgress((all) => ({ ...all, [p.drive_file_id]: p }))}
+              onClearProgress={clearProgress}
+              onFavorite={toggleFavorite}
+            />
+          </Suspense>
+        </RouteErrorBoundary>
         {toast}
       </>
     );
@@ -524,17 +655,27 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
       break;
     case 'settings':
       page = (
-        <SettingsPage
-          prefs={prefs}
-          movies={movies}
-          syncing={syncing}
-          error={error}
-          userEmail={userEmail}
-          onUpdatePrefs={onUpdatePrefs}
-          onSync={() => sync(true)}
-          onRefreshMetadata={() => sync(true, true)}
-          onSignOut={signOut}
-        />
+        <RouteErrorBoundary resetKey="settings">
+          <Suspense
+            fallback={
+              <div className="page">
+                <div className="spinner" aria-label="Loading" />
+              </div>
+            }
+          >
+            <SettingsPage
+              prefs={prefs}
+              movies={movies}
+              syncing={syncing}
+              error={error}
+              userEmail={userEmail}
+              onUpdatePrefs={onUpdatePrefs}
+              onSync={() => sync(true)}
+              onRefreshMetadata={() => sync(true, true)}
+              onSignOut={signOut}
+            />
+          </Suspense>
+        </RouteErrorBoundary>
       );
       break;
     case 'not-found':

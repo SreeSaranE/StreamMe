@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { Movie, Progress } from '../src/api.ts';
+import { posterSrc, type Movie, type Progress, type SeriesMeta } from '../src/api.ts';
 import {
   filterAndSortBrowseItems,
   formatEpisodeCode,
@@ -11,6 +11,7 @@ import {
   getRecentlyAdded,
   getUpNext,
   groupBrowseItems,
+  hydrateSeriesMetadata,
   isGroupFavorited,
   sortEpisodes,
   sortMoviesChronologically,
@@ -31,7 +32,6 @@ function makeMovie(overrides: Partial<Movie>): Movie {
     poster_mime_type: overrides.poster_mime_type ?? null,
     poster_url: overrides.poster_url ?? null,
     overview: overrides.overview ?? null,
-    subtitle_file_id: overrides.subtitle_file_id ?? null,
     kind: overrides.kind ?? 'movie',
     collection_name: overrides.collection_name ?? null,
     series_name: overrides.series_name ?? null,
@@ -267,5 +267,64 @@ describe('catalog helpers', () => {
         exA: makeProgress('exA', '2026-01-01T02:00:00Z', true),
       })?.drive_file_id,
     ).toBe('s1e2');
+  });
+
+  it('hydrates series metadata onto episodes while preserving custom extra posters and overviews', () => {
+    const movie = makeMovie({
+      drive_file_id: 'm1',
+      title: 'Inception',
+      kind: 'movie',
+      poster_url: 'https://img/inception.jpg',
+      overview: 'Dreams.',
+    });
+    const regularEp = makeMovie({
+      drive_file_id: 'e1',
+      title: 'Episode 1',
+      kind: 'episode',
+      series_name: '  Family Guy ',
+      season: 1,
+      episode: 1,
+    });
+    const extraMovie = makeMovie({
+      drive_file_id: 'x1',
+      title: 'Blue Harvest',
+      kind: 'episode',
+      series_name: 'family guy',
+      season: 0,
+      poster_url: 'https://img/blue-harvest.jpg',
+      overview: 'Star Wars parody.',
+    });
+    const orphanEp = makeMovie({
+      drive_file_id: 'o1',
+      title: 'Episode 1',
+      kind: 'episode',
+      series_name: 'Unknown Show',
+      season: 1,
+      episode: 1,
+    });
+    const input = [movie, regularEp, extraMovie, orphanEp];
+
+    expect(hydrateSeriesMetadata(input, [])).toBe(input);
+
+    const seriesList: SeriesMeta[] = [
+      {
+        series_key: 'family guy',
+        poster_url: 'https://img/family-guy.jpg',
+        overview: 'Griffin family.',
+      },
+    ];
+    const [hMovie, hReg, hExtra, hOrphan] = hydrateSeriesMetadata(input, seriesList);
+
+    expect(hMovie).toBe(movie);
+    expect(hOrphan).toBe(orphanEp);
+    expect(hReg.series_poster_url).toBe('https://img/family-guy.jpg');
+    expect(hReg.series_overview).toBe('Griffin family.');
+    expect(posterSrc(hReg)).toBe('https://img/family-guy.jpg');
+
+    expect(hExtra.poster_url).toBe('https://img/blue-harvest.jpg');
+    expect(hExtra.overview).toBe('Star Wars parody.');
+    expect(hExtra.series_poster_url).toBe('https://img/family-guy.jpg');
+    expect(hExtra.series_overview).toBe('Griffin family.');
+    expect(posterSrc(hExtra)).toBe('https://img/blue-harvest.jpg');
   });
 });

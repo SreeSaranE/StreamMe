@@ -125,4 +125,23 @@ describe('service worker streaming', () => {
     expect(res.headers.get('content-range')).toBe(`bytes 0-1023/${SIZE}`);
     expect(upstream.mock.calls[0][1].headers).toEqual({ Authorization: 'Bearer tok', Range: 'bytes=0-1023' });
   });
+  it('allows private caching for sidecar images while keeping media and subtitles no-store', async () => {
+    upstream.mockImplementation(async () => new Response('ok', { status: 200 }));
+
+    const jpg = await request('/drive/img1?type=image%2Fjpeg');
+    expect(jpg.headers.get('cache-control')).toBe('private, max-age=3600');
+    expect(jpg.headers.get('x-content-type-options')).toBe('nosniff');
+
+    const webp = await request('/drive/img2?type=image%2Fwebp');
+    expect(webp.headers.get('cache-control')).toBe('private, max-age=3600');
+
+    const vid = await request('/drive/vid1?type=video%2Fmp4');
+    expect(vid.headers.get('cache-control')).toBe('no-store');
+
+    const aud = await request('/drive/aud1?type=audio%2Fmp4');
+    expect(aud.headers.get('cache-control')).toBe('no-store');
+
+    const sub = await request('/drive/sub1?type=text%2Fplain');
+    expect(sub.headers.get('cache-control')).toBe('no-store');
+  });
 });

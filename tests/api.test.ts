@@ -4,6 +4,7 @@ const invokeMock = vi.fn();
 const upsertMock = vi.fn();
 const fromMock = vi.fn(() => ({ upsert: upsertMock }));
 const getSessionMock = vi.fn();
+const signOutMock = vi.fn(async () => ({}));
 
 vi.mock('@supabase/supabase-js', () => ({
   FunctionsHttpError: class FunctionsHttpError extends Error {
@@ -17,7 +18,7 @@ vi.mock('@supabase/supabase-js', () => ({
     functions: { invoke: invokeMock },
     from: fromMock,
     auth: {
-      signOut: vi.fn(async () => ({})),
+      signOut: signOutMock,
       getSession: getSessionMock,
     },
   }),
@@ -324,5 +325,190 @@ describe('syncLibrary', () => {
     expect(invokeMock).toHaveBeenNthCalledWith(2, 'media', {
       body: { action: 'sync', refreshMetadata: true },
     });
+  });
+});
+
+describe('runStartup', () => {
+  beforeEach(() => {
+    vi.resetModules();
+  });
+
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    let reject!: (reason?: unknown) => void;
+    const promise = new Promise<T>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  }
+
+  it('starts all three startup steps concurrently and returns library data', async () => {
+    const { runStartup } = await import('../src/api.ts');
+    const tok = deferred<{ value: string }>();
+    const stream = deferred<void>();
+    const lib = deferred<{ count: number }>();
+
+    const getDriveToken = vi.fn(() => tok.promise);
+    const startStreaming = vi.fn(() => stream.promise);
+    const fetchLibrary = vi.fn(() => lib.promise);
+
+    const pending = runStartup({ getDriveToken, startStreaming, fetchLibrary });
+
+    expect(getDriveToken).toHaveBeenCalledTimes(1);
+    expect(startStreaming).toHaveBeenCalledTimes(1);
+    expect(fetchLibrary).toHaveBeenCalledTimes(1);
+
+    lib.resolve({ count: 42 });
+    stream.resolve();
+    tok.resolve({ value: 'tok' });
+
+    await expect(pending).resolves.toEqual({ count: 42 });
+  });
+
+  it('fast-fails immediately when getDriveToken rejects with 403 while other steps are pending', async () => {
+    const { ApiError, runStartup } = await import('../src/api.ts');
+    const tok = deferred<unknown>();
+    const stream = deferred<void>();
+    const lib = deferred<string>();
+    const denied = new ApiError('Not authorized', 403);
+
+    const pending = runStartup({
+      getDriveToken: () => tok.promise,
+      startStreaming: () => stream.promise,
+      fetchLibrary: () => lib.promise,
+    });
+
+    tok.reject(denied);
+    await expect(pending).rejects.toBe(denied);
+
+    // Settling remaining promises later must not cause unhandled rejections.
+    stream.reject(new Error('stream failed'));
+    lib.reject(new Error('lib failed'));
+    await Promise.resolve();
+  });
+
+  it('preserves auth -> streaming -> library error priority even if later steps fail earlier', async () => {
+    const { ApiError, runStartup } = await import('../src/api.ts');
+
+    // Case 1: stream fails first, then auth fails with 403 -> surfaces 403.
+    const tok1 = deferred<unknown>();
+    const stream1 = deferred<void>();
+    const lib1 = deferred<string>();
+    const denied = new ApiError('Not authorized', 403);
+    const p1 = runStartup({
+      getDriveToken: () => tok1.promise,
+      startStreaming: () => stream1.promise,
+      fetchLibrary: () => lib1.promise,
+    });
+    stream1.reject(new Error('stream failed'));
+    lib1.reject(new Error('lib failed'));
+    await Promise.resolve();
+    tok1.reject(denied);
+    await expect(p1).rejects.toBe(denied);
+
+    // Case 2: library fails first, stream fails second, auth succeeds -> surfaces stream error.
+    const tok2 = deferred<unknown>();
+    const stream2 = deferred<void>();
+    const lib2 = deferred<string>();
+    const streamErr = new Error('sw failed');
+    const p2 = runStartup({
+      getDriveToken: () => tok2.promise,
+      startStreaming: () => stream2.promise,
+      fetchLibrary: () => lib2.promise,
+    });
+    lib2.reject(new Error('lib failed'));
+    stream2.reject(streamErr);
+    await Promise.resolve();
+    tok2.resolve({ value: 'tok' });
+    await expect(p2).rejects.toBe(streamErr);
+  });
+});
+
+describe('query column projections', () => {
+  it('selects only frontend-used columns and omits unused or server-only fields', async () => {
+    const { MOVIE_SELECT_COLUMNS, PROGRESS_SELECT_COLUMNS, SERIES_SELECT_COLUMNS } =
+      await import('../src/api.ts');
+    const movieCols = MOVIE_SELECT_COLUMNS.split(',').map((c) => c.trim());
+    const progressCols = PROGRESS_SELECT_COLUMNS.split(',').map((c) => c.trim());
+    const seriesCols = SERIES_SELECT_COLUMNS.split(',').map((c) => c.trim());
+
+    for (const omitted of [
+      'name',
+      'modified_time',
+      'available',
+      'tmdb_checked',
+      'subtitle_file_id',
+      'series_poster_url',
+      'series_overview',
+    ]) {
+      expect(movieCols).not.toContain(omitted);
+    }
+    for (const required of [
+      'drive_file_id',
+      'title',
+      'subtitles',
+      'audio_tracks',
+      'synced_at',
+    ]) {
+      expect(movieCols).toContain(required);
+    }
+
+    expect(progressCols).not.toContain('user_id');
+    expect(progressCols).toEqual([
+      'drive_file_id',
+      'position_seconds',
+      'duration_seconds',
+      'completed',
+      'updated_at',
+    ]);
+
+    expect(seriesCols).toEqual(['series_key', 'poster_url', 'overview']);
+    for (const omitted of ['name', 'synced_at', 'tmdb_checked']) {
+      expect(seriesCols).not.toContain(omitted);
+    }
+  });
+});
+
+describe('signOut', () => {
+  const originalNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const originalLocationDesc = Object.getOwnPropertyDescriptor(globalThis, 'location');
+
+  beforeEach(() => {
+    vi.resetModules();
+    signOutMock.mockClear();
+  });
+
+  afterEach(() => {
+    if (originalNavigatorDesc) {
+      Object.defineProperty(globalThis, 'navigator', originalNavigatorDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).navigator;
+    }
+    if (originalLocationDesc) {
+      Object.defineProperty(globalThis, 'location', originalLocationDesc);
+    } else {
+      delete (globalThis as Record<string, unknown>).location;
+    }
+  });
+
+  it('forgets the SW token, signs out, and navigates to a fresh root document', async () => {
+    const postMessage = vi.fn();
+    const replace = vi.fn();
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { serviceWorker: { controller: { postMessage } } },
+    });
+    Object.defineProperty(globalThis, 'location', {
+      configurable: true,
+      value: { origin: 'https://stream.test', replace },
+    });
+
+    const { signOut } = await import('../src/api.ts');
+    await signOut();
+
+    expect(postMessage).toHaveBeenCalledWith({ type: 'forget-token' });
+    expect(signOutMock).toHaveBeenCalledTimes(1);
+    expect(replace).toHaveBeenCalledWith('https://stream.test/');
   });
 });

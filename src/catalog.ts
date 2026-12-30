@@ -1,4 +1,4 @@
-import type { Movie, Progress } from './api.ts';
+import type { Movie, Progress, SeriesMeta } from './api.ts';
 
 export interface CollectionItem {
   kind: 'collection';
@@ -28,6 +28,26 @@ export const EXTRA_SEASON = 0;
 export const isEpisode = (m: Movie): boolean => m.kind === 'episode';
 
 export const isExtraEpisode = (m: Pick<Movie, 'season'>): boolean => m.season === EXTRA_SEASON;
+
+export function hydrateSeriesMetadata(movies: Movie[], seriesList: SeriesMeta[]): Movie[] {
+  if (!seriesList.length) return movies;
+  const byKey = new Map<string, SeriesMeta>();
+  for (const s of seriesList) {
+    const key = (s.series_key || s.name || '').trim().toLowerCase();
+    if (key) byKey.set(key, s);
+  }
+  if (!byKey.size) return movies;
+  return movies.map((m) => {
+    if (!isEpisode(m) || !m.series_name?.trim()) return m;
+    const meta = byKey.get(m.series_name.trim().toLowerCase());
+    if (!meta) return m;
+    return {
+      ...m,
+      series_poster_url: meta.poster_url ?? m.series_poster_url ?? null,
+      series_overview: meta.overview ?? m.series_overview ?? null,
+    };
+  });
+}
 
 export function formatSeasonLabel(season: number): string {
   return season === EXTRA_SEASON ? 'Extra' : `Season ${season}`;
