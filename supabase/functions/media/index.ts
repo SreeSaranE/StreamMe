@@ -6,8 +6,13 @@ import {
   buildMoviesFromFlatDriveList,
   buildTmdbRequest,
   chunkRows,
+  type ComparableMovieRow,
   type DriveFile,
   fetchAllRows,
+  getMissingAvailableIds,
+  hasMovieChanged,
+  hasSeriesChanged,
+  normalizeSeriesKey,
   pickTmdbMatch,
   shouldLookupTmdbMovie,
   shouldLookupTmdbSeries,
@@ -147,58 +152,83 @@ async function sync(refreshMetadata = false) {
   // deleted, so history and favorites survive.
   const syncedAt = new Date().toISOString();
   if (rows.length) {
-    const prevRows = await fetchAllRows<{
-      drive_file_id: string;
-      name: string;
-      kind: 'movie' | 'episode';
-      series_name: string | null;
-      poster_url: string | null;
-      overview: string | null;
-      series_poster_url: string | null;
-      series_overview: string | null;
-      tmdb_checked: boolean;
-    }>((from, to) =>
-      db
-        .from('movies')
-        .select('drive_file_id, name, kind, series_name, poster_url, overview, series_poster_url, series_overview, tmdb_checked')
-        .order('drive_file_id')
-        .range(from, to),
-    );
+    const [prevRows, prevSeriesRows] = await Promise.all([
+      fetchAllRows<ComparableMovieRow>((from, to) =>
+        db
+          .from('movies')
+          .select(
+            'drive_file_id, name, title, year, folder, mime_type, size, duration_seconds, poster_file_id, poster_mime_type, modified_time, available, poster_url, overview, tmdb_checked, subtitles, audio_tracks, kind, collection_name, series_name, season, episode, episode_title',
+          )
+          .order('drive_file_id')
+          .range(from, to),
+      ),
+      fetchAllRows<{
+        series_key: string;
+        name: string;
+        poster_url: string | null;
+        overview: string | null;
+        tmdb_checked: boolean;
+      }>((from, to) =>
+        db
+          .from('series')
+          .select('series_key, name, poster_url, overview, tmdb_checked')
+          .order('series_key')
+          .range(from, to),
+      ),
+    ]);
 
     const existing = new Map(prevRows.map((r) => [r.drive_file_id, r]));
-    const existingSeries = new Map<
-      string,
-      { series_poster_url: string | null; series_overview: string | null }
-    >();
-    for (const prev of prevRows) {
-      if (prev.kind === 'episode' && prev.series_name && prev.tmdb_checked) {
-        const key = prev.series_name.trim().toLowerCase();
-        if (!existingSeries.has(key)) {
-          existingSeries.set(key, {
-            series_poster_url: prev.series_poster_url ?? prev.poster_url ?? null,
-            series_overview: prev.series_overview ?? null,
-          });
-        }
-      }
-    }
+    const existingSeries = new Map(prevSeriesRows.map((s) => [s.series_key, s]));
 
     const enriched = rows.map((r) => {
       const prev = existing.get(r.drive_file_id);
-      const cachedSeries =
-        r.kind === 'episode' && r.series_name
-          ? existingSeries.get(r.series_name.trim().toLowerCase())
-          : undefined;
       return {
         ...r,
-        poster_url: prev?.poster_url ?? cachedSeries?.series_poster_url ?? null,
+        poster_url: prev?.poster_url ?? null,
         overview: prev?.overview ?? null,
-        series_poster_url: prev?.series_poster_url ?? cachedSeries?.series_poster_url ?? null,
-        series_overview: prev?.series_overview ?? cachedSeries?.series_overview ?? null,
-        tmdb_checked: refreshMetadata ? false : Boolean(prev?.tmdb_checked || cachedSeries),
+        tmdb_checked:
+          r.kind === 'movie'
+            ? (refreshMetadata ? false : Boolean(prev?.tmdb_checked))
+            : Boolean(prev?.tmdb_checked),
         available: true,
         synced_at: syncedAt,
       };
     });
+
+    const scannedSeries = new Map<
+      string,
+      {
+        series_key: string;
+        name: string;
+        year: number | null;
+        poster_url: string | null;
+        overview: string | null;
+        tmdb_checked: boolean;
+        synced_at: string;
+      }
+    >();
+    for (const row of enriched) {
+      if (row.kind !== 'episode' || !row.series_name?.trim()) continue;
+      const name = row.series_name.trim();
+      const key = normalizeSeriesKey(name);
+      const existingEntry = scannedSeries.get(key);
+      if (existingEntry) {
+        if (existingEntry.year === null && row.year !== null) {
+          existingEntry.year = row.year;
+        }
+        continue;
+      }
+      const cachedSeries = existingSeries.get(key);
+      scannedSeries.set(key, {
+        series_key: key,
+        name,
+        year: row.year,
+        poster_url: cachedSeries?.poster_url ?? null,
+        overview: cachedSeries?.overview ?? null,
+        tmdb_checked: refreshMetadata ? false : Boolean(cachedSeries?.tmdb_checked),
+        synced_at: syncedAt,
+      });
+    }
 
     if (tmdbToken) {
       const pendingMovies = enriched
@@ -221,51 +251,75 @@ async function sync(refreshMetadata = false) {
         );
       }
 
-      const pendingSeriesMap = new Map<
-        string,
-        { title: string; year: number | null; rows: typeof enriched }
-      >();
-      for (const row of enriched) {
-        if (row.kind !== 'episode' || !row.series_name) continue;
-        const key = row.series_name.trim().toLowerCase();
-        const prev = existing.get(row.drive_file_id);
-        if (!shouldLookupTmdbSeries(key, existingSeries, prev, refreshMetadata)) continue;
-        const group = pendingSeriesMap.get(key) ?? {
-          title: row.series_name.trim(),
-          year: row.year,
-          rows: [],
-        };
-        group.rows.push(row);
-        pendingSeriesMap.set(key, group);
-      }
-
       const remainingBudget = Math.max(0, MAX_TMDB_PER_SYNC - pendingMovies.length);
-      const pendingSeries = [...pendingSeriesMap.values()].slice(0, remainingBudget);
+      const pendingSeries = [...scannedSeries.values()]
+        .filter((s) => shouldLookupTmdbSeries(s.series_key, existingSeries, refreshMetadata))
+        .slice(0, remainingBudget);
 
       for (let i = 0; i < pendingSeries.length; i += TMDB_BATCH_SIZE) {
         const batch = pendingSeries.slice(i, i + TMDB_BATCH_SIZE);
         await Promise.all(
-          batch.map(async (group) => {
-            const match = await fetchTmdb(group.title, group.year, tmdbToken, 'tv');
+          batch.map(async (entry) => {
+            const match = await fetchTmdb(entry.name, entry.year, tmdbToken, 'tv');
             if (!match) return;
-            for (const row of group.rows) {
-              row.series_poster_url = match.poster_url;
-              row.series_overview = match.overview;
-              row.poster_url = match.poster_url;
-              row.tmdb_checked = true;
-            }
+            entry.poster_url = match.poster_url;
+            entry.overview = match.overview;
+            entry.tmdb_checked = true;
           }),
         );
       }
     }
 
-    for (const batch of chunkRows(enriched, UPSERT_BATCH_SIZE)) {
+    const seriesRows = [...scannedSeries.values()].map(
+      ({ series_key, name, poster_url, overview, tmdb_checked, synced_at }) => ({
+        series_key,
+        name,
+        poster_url,
+        overview,
+        tmdb_checked,
+        synced_at,
+      }),
+    );
+    const changedSeries = seriesRows.filter((s) =>
+      hasSeriesChanged(existingSeries.get(s.series_key), s),
+    );
+    for (const batch of chunkRows(changedSeries, UPSERT_BATCH_SIZE)) {
+      const { error } = await db.from('series').upsert(batch, { onConflict: 'series_key' });
+      if (error) throw error;
+    }
+
+    const changedMovies = enriched.filter((m) =>
+      hasMovieChanged(existing.get(m.drive_file_id), m),
+    );
+    for (const batch of chunkRows(changedMovies, UPSERT_BATCH_SIZE)) {
       const { error } = await db.from('movies').upsert(batch);
       if (error) throw error;
     }
+    if (changedMovies.length === 0) {
+      const { error } = await db
+        .from('movies')
+        .update({ synced_at: syncedAt })
+        .eq('drive_file_id', rows[0].drive_file_id);
+      if (error) throw error;
+    }
+
+    const scannedIds = new Set(rows.map((r) => r.drive_file_id));
+    const missingIds = getMissingAvailableIds(prevRows, scannedIds);
+    for (const batch of chunkRows(missingIds, 200)) {
+      const { error } = await db
+        .from('movies')
+        .update({ available: false })
+        .in('drive_file_id', batch);
+      if (error) throw error;
+    }
+  } else {
+    const { error } = await db
+      .from('movies')
+      .update({ available: false })
+      .eq('available', true)
+      .lt('synced_at', syncedAt);
+    if (error) throw error;
   }
-  const { error } = await db.from('movies').update({ available: false }).lt('synced_at', syncedAt);
-  if (error) throw error;
   return rows.length;
 }
 

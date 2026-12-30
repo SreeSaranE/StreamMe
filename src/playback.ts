@@ -68,7 +68,7 @@ const NATIVE_LANG_NAMES: Record<string, string> = {
 };
 
 export function resolveSubtitles(movie: {
-  subtitle_file_id: string | null;
+  subtitle_file_id?: string | null;
   subtitles?: SubtitleTrack[] | null;
 }): SubtitleTrack[] {
   if (Array.isArray(movie.subtitles) && movie.subtitles.length > 0) {

@@ -21,7 +21,7 @@ export interface AudioTrackOption {
 
 export interface Movie {
   drive_file_id: string;
-  name: string;
+  name?: string;
   title: string;
   year: number | null;
   folder: string;
@@ -32,7 +32,6 @@ export interface Movie {
   poster_mime_type: string | null;
   poster_url: string | null;
   overview: string | null;
-  subtitle_file_id: string | null;
   subtitles?: SubtitleTrack[] | null;
   audio_tracks?: AudioTrackOption[] | null;
   kind?: 'movie' | 'episode' | null;
@@ -41,10 +40,19 @@ export interface Movie {
   season?: number | null;
   episode?: number | null;
   episode_title?: string | null;
+  // Hydrated client-side from public.series.
   series_poster_url?: string | null;
   series_overview?: string | null;
   added_at: string;
   synced_at: string;
+}
+
+export interface SeriesMeta {
+  series_key: string;
+  name?: string;
+  poster_url: string | null;
+  overview: string | null;
+  synced_at?: string;
 }
 
 export interface Progress {
@@ -54,6 +62,14 @@ export interface Progress {
   completed: boolean;
   updated_at: string;
 }
+
+export const MOVIE_SELECT_COLUMNS =
+  'drive_file_id, title, year, folder, mime_type, size, duration_seconds, poster_file_id, poster_mime_type, poster_url, overview, subtitles, audio_tracks, kind, collection_name, series_name, season, episode, episode_title, added_at, synced_at';
+
+export const PROGRESS_SELECT_COLUMNS =
+  'drive_file_id, position_seconds, duration_seconds, completed, updated_at';
+
+export const SERIES_SELECT_COLUMNS = 'series_key, poster_url, overview';
 
 export class ApiError extends Error {
   status: number;
@@ -184,6 +200,25 @@ export function startStreaming(): Promise<void> {
   return run;
 }
 
+export async function runStartup<T>(steps: {
+  getDriveToken: () => Promise<unknown>;
+  startStreaming: () => Promise<void>;
+  fetchLibrary: () => Promise<T>;
+}): Promise<T> {
+  const tokenP = steps.getDriveToken();
+  const streamP = steps.startStreaming();
+  const libraryP = steps.fetchLibrary();
+
+  // Attach no-op handlers so early rejections never surface as unhandledrejection
+  // while preserving deterministic error priority (auth -> streaming -> library).
+  streamP.catch(() => {});
+  libraryP.catch(() => {});
+
+  await tokenP;
+  await streamP;
+  return await libraryP;
+}
+
 export async function saveProgress(
   row: Progress,
   options?: { keepalive?: boolean },
@@ -230,6 +265,9 @@ export async function signOut() {
   authAccessToken = null;
   navigator.serviceWorker?.controller?.postMessage({ type: 'forget-token' });
   await supabase.auth.signOut();
+  if (typeof location !== 'undefined' && typeof location.replace === 'function') {
+    location.replace(`${location.origin}/`);
+  }
 }
 
 export function driveUrl(id: string, type: string, size?: number) {

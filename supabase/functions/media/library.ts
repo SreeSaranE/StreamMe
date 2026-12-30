@@ -330,7 +330,6 @@ export function toMovies(files: DriveFile[], folder: string, subpath: string[] =
       duration_seconds: ms ? Math.round(ms / 1000) : null,
       poster_file_id: poster?.id ?? null,
       poster_mime_type: poster ? (/\.png$/i.test(poster.name) ? 'image/png' : /\.webp$/i.test(poster.name) ? 'image/webp' : 'image/jpeg') : null,
-      subtitle_file_id: subtitles[0]?.id ?? null,
       subtitles,
       audio_tracks,
       modified_time: video.modifiedTime ?? null,
@@ -508,15 +507,153 @@ export function shouldLookupTmdbMovie(
   return !prev || !prev.tmdb_checked || prev.name !== row.name || prev.kind !== row.kind;
 }
 
+export function normalizeSeriesKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
 export function shouldLookupTmdbSeries(
   seriesKey: string,
-  existingSeries: ReadonlyMap<string, unknown>,
-  prev: { series_name: string | null; tmdb_checked: boolean } | undefined,
+  existingSeries: ReadonlyMap<string, { tmdb_checked: boolean }>,
   refreshMetadata = false,
 ): boolean {
   if (refreshMetadata) return true;
-  if (existingSeries.has(seriesKey)) return false;
-  return !prev?.tmdb_checked || prev.series_name?.trim().toLowerCase() !== seriesKey;
+  return !existingSeries.get(seriesKey)?.tmdb_checked;
+}
+
+export interface ComparableMovieRow {
+  drive_file_id: string;
+  name: string;
+  title: string;
+  year: number | null;
+  folder: string;
+  mime_type: string;
+  size: number | string;
+  duration_seconds: number | null;
+  poster_file_id: string | null;
+  poster_mime_type: string | null;
+  modified_time: string | null;
+  available: boolean;
+  poster_url: string | null;
+  overview: string | null;
+  tmdb_checked: boolean;
+  subtitles?: SubtitleTrack[] | null;
+  audio_tracks?: AudioTrack[] | null;
+  kind: 'movie' | 'episode';
+  collection_name: string | null;
+  series_name: string | null;
+  season: number | null;
+  episode: number | null;
+  episode_title: string | null;
+}
+
+export interface ComparableSeriesRow {
+  series_key: string;
+  name: string;
+  poster_url: string | null;
+  overview: string | null;
+  tmdb_checked: boolean;
+}
+
+function sameTimestamp(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (Number.isNaN(ta) || Number.isNaN(tb)) return a === b;
+  return ta === tb;
+}
+
+function sameSubtitles(
+  a: SubtitleTrack[] | null | undefined,
+  b: SubtitleTrack[] | null | undefined,
+): boolean {
+  const la = a ?? [];
+  const lb = b ?? [];
+  if (la.length !== lb.length) return false;
+  for (let i = 0; i < la.length; i++) {
+    if (la[i].id !== lb[i].id || la[i].lang !== lb[i].lang || la[i].label !== lb[i].label) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameAudioTracks(
+  a: AudioTrack[] | null | undefined,
+  b: AudioTrack[] | null | undefined,
+): boolean {
+  const la = a ?? [];
+  const lb = b ?? [];
+  if (la.length !== lb.length) return false;
+  for (let i = 0; i < la.length; i++) {
+    if (
+      la[i].id !== lb[i].id ||
+      la[i].lang !== lb[i].lang ||
+      la[i].label !== lb[i].label ||
+      la[i].mime_type !== lb[i].mime_type ||
+      Number(la[i].size) !== Number(lb[i].size)
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function hasMovieChanged(
+  prev: ComparableMovieRow | undefined,
+  next: ComparableMovieRow,
+): boolean {
+  if (!prev) return true;
+  return (
+    prev.name !== next.name ||
+    prev.title !== next.title ||
+    (prev.year ?? null) !== (next.year ?? null) ||
+    prev.folder !== next.folder ||
+    prev.mime_type !== next.mime_type ||
+    Number(prev.size) !== Number(next.size) ||
+    (prev.duration_seconds ?? null) !== (next.duration_seconds ?? null) ||
+    (prev.poster_file_id ?? null) !== (next.poster_file_id ?? null) ||
+    (prev.poster_mime_type ?? null) !== (next.poster_mime_type ?? null) ||
+    !sameTimestamp(prev.modified_time, next.modified_time) ||
+    Boolean(prev.available) !== Boolean(next.available) ||
+    (prev.poster_url ?? null) !== (next.poster_url ?? null) ||
+    (prev.overview ?? null) !== (next.overview ?? null) ||
+    Boolean(prev.tmdb_checked) !== Boolean(next.tmdb_checked) ||
+    prev.kind !== next.kind ||
+    (prev.collection_name ?? null) !== (next.collection_name ?? null) ||
+    (prev.series_name ?? null) !== (next.series_name ?? null) ||
+    (prev.season ?? null) !== (next.season ?? null) ||
+    (prev.episode ?? null) !== (next.episode ?? null) ||
+    (prev.episode_title ?? null) !== (next.episode_title ?? null) ||
+    !sameSubtitles(prev.subtitles, next.subtitles) ||
+    !sameAudioTracks(prev.audio_tracks, next.audio_tracks)
+  );
+}
+
+export function hasSeriesChanged(
+  prev: ComparableSeriesRow | undefined,
+  next: ComparableSeriesRow,
+): boolean {
+  if (!prev) return true;
+  return (
+    prev.name !== next.name ||
+    (prev.poster_url ?? null) !== (next.poster_url ?? null) ||
+    (prev.overview ?? null) !== (next.overview ?? null) ||
+    Boolean(prev.tmdb_checked) !== Boolean(next.tmdb_checked)
+  );
+}
+
+export function getMissingAvailableIds(
+  prevRows: ReadonlyArray<{ drive_file_id: string; available: boolean }>,
+  scannedIds: ReadonlySet<string>,
+): string[] {
+  const missing: string[] = [];
+  for (const row of prevRows) {
+    if (row.available && !scannedIds.has(row.drive_file_id)) {
+      missing.push(row.drive_file_id);
+    }
+  }
+  return missing;
 }
 
 const PAGE_SIZE = 1000;
