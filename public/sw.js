@@ -124,7 +124,7 @@ async function stream(event, url) {
   const headers = {
     'Content-Type': type,
     'X-Content-Type-Options': 'nosniff',
-    'Cache-Control': 'no-store',
+    'Cache-Control': type.startsWith('image/') ? 'private, max-age=3600' : 'no-store',
   };
   if (size) headers['Accept-Ranges'] = 'bytes';
   if (range) {
