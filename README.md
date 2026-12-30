@@ -93,7 +93,7 @@ You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accoun
 1. Create a project at <https://supabase.com>.
 2. **Authentication → Sign In / Providers**: enable **Google** with the client ID and secret
    from step 1.5. **Disable the Email provider.**
-3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, `supabase/migrations/20261226000000_tmdb_metadata.sql`, `supabase/migrations/20261226000001_user_limit_5.sql`, `supabase/migrations/20261226000002_multi_tracks.sql`, then `supabase/migrations/20261226000003_franchises_and_series.sql`.
+3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, `supabase/migrations/20261226000000_tmdb_metadata.sql`, `supabase/migrations/20261226000001_user_limit_5.sql`, `supabase/migrations/20261226000002_multi_tracks.sql`, `supabase/migrations/20261226000003_franchises_and_series.sql`, `supabase/migrations/20261230000000_normalize_series.sql`, `supabase/migrations/20261230000001_movies_available_index.sql`, then `supabase/migrations/20261230000002_drop_subtitle_file_id.sql`.
 4. In the SQL editor, add up to 5 people (lowercase Google addresses):
 
    ```sql
