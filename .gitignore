@@ -10,3 +10,10 @@ ideas/
 scripts/
 note.md
 temp/
+mobile/.expo/
+mobile/android/
+mobile/ios/
+mobile/dist/
+mobile/.env
+mobile/.env.*
+!mobile/.env.example

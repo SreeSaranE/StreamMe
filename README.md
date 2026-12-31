@@ -1,6 +1,6 @@
 # StreamMe
 
-A small streaming web app for the videos in a Google Drive folder named `media`.
+A small streaming web app (plus companion Expo mobile app in `mobile/`) for the videos in a Google Drive folder named `media`.
 React front end on static hosting, Supabase for sign-in and data, no server of your own.
 
 ## Feasibility and limitations
@@ -157,6 +157,14 @@ Then take the `https://<project>.pages.dev` URL it prints and:
 
 On your phone, open the URL and choose **Add to Home Screen**.
 
+### 5. Mobile app (Expo)
+
+An isolated Expo SDK 58 app lives in `mobile/` and shares pure TypeScript types, catalog grouping, playback helpers, preferences, and API core logic from `shared/`. The root web build and Cloudflare Pages deployment are untouched.
+
+- Copy `mobile/.env.example` to `mobile/.env` and set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY`.
+- Add `streamme://auth/callback` (Development Build) and `exps://*.on.expo.app/**` (Expo Go `--tunnel`) to **Authentication → URL Configuration → Redirect URLs** in Supabase.
+- Native playback streams directly from Google Drive using `Authorization: Bearer <token>` headers (no Service Worker needed). See [`mobile/README.md`](mobile/README.md) for setup and run commands.
+
 ## Using it
 
 - Add videos to `media` (top-level subfolders become sidebar links and Home rows). The library rescans when opened based on your auto-sync setting (`10m` / `30m` / `Off`, default `10m`), or when you tap **Refresh**.
@@ -185,6 +193,7 @@ On your phone, open the URL and choose **Add to Home Screen**.
 ## Development
 
 ```sh
-npm test        # title parsing, TMDB matching, multi-track audio/subtitles, pagination, resume logic, routing, preferences, typography, service worker ranges
-npm run build   # type check and production build
+npm test                        # title parsing, TMDB matching, subtitle cue parsing, multi-track audio/subtitles, pagination, resume logic, routing, preferences, typography, service worker ranges
+npm run build                   # web type check and production build
+cd mobile && npm run typecheck  # mobile TypeScript type check
 ```
