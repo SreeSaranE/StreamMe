@@ -12,12 +12,9 @@ import {
 import type { Session } from '@supabase/supabase-js';
 import {
   ApiError,
-  fetchAllRows,
+  fetchLibraryData,
   getDriveToken,
-  MOVIE_SELECT_COLUMNS,
-  PROGRESS_SELECT_COLUMNS,
   runStartup,
-  SERIES_SELECT_COLUMNS,
   setAuthToken,
   signOut,
   startStreaming,
@@ -25,9 +22,7 @@ import {
   syncLibrary,
   type Movie,
   type Progress,
-  type SeriesMeta,
 } from './api.ts';
-import { hydrateSeriesMetadata } from './catalog.ts';
 import Layout from './components/Layout.tsx';
 import CollectionPage from './pages/CollectionPage.tsx';
 import FolderPage from './pages/FolderPage.tsx';
@@ -266,45 +261,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     }
   }, [route, movies]);
 
-  const fetchLibrary = useCallback(async () => {
-    const [movieRows, progressRows, favoriteRows, seriesRows] = await Promise.all([
-      fetchAllRows<Movie>((from, to) =>
-        supabase
-          .from('movies')
-          .select(MOVIE_SELECT_COLUMNS)
-          .eq('available', true)
-          .order('title')
-          .order('drive_file_id')
-          .range(from, to),
-      ),
-      fetchAllRows<Progress>((from, to) =>
-        supabase
-          .from('watch_progress')
-          .select(PROGRESS_SELECT_COLUMNS)
-          .order('drive_file_id')
-          .range(from, to),
-      ),
-      fetchAllRows<{ drive_file_id: string }>((from, to) =>
-        supabase
-          .from('favorites')
-          .select('drive_file_id')
-          .order('drive_file_id')
-          .range(from, to),
-      ),
-      fetchAllRows<SeriesMeta>((from, to) =>
-        supabase
-          .from('series')
-          .select(SERIES_SELECT_COLUMNS)
-          .order('series_key')
-          .range(from, to),
-      ),
-    ]);
-    return {
-      movies: hydrateSeriesMetadata(movieRows, seriesRows),
-      progress: Object.fromEntries(progressRows.map((r) => [r.drive_file_id, r])),
-      favorites: new Set(favoriteRows.map((r) => r.drive_file_id)),
-    };
-  }, []);
+  const fetchLibrary = useCallback(() => fetchLibraryData(supabase), []);
 
   const load = useCallback(async () => {
     const data = await fetchLibrary();
