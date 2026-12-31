@@ -11,7 +11,12 @@
       "bundleIdentifier": "com.streamme.app"
     },
     "android": {
-      "package": "com.streamme.app"
+      "package": "com.streamme.app",
+      "permissions": [
+        "android.permission.MODIFY_AUDIO_SETTINGS",
+        "android.permission.FOREGROUND_SERVICE",
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"
+      ]
     },
     "plugins": [
       "expo-router",
@@ -27,10 +32,34 @@
       "expo-screen-orientation",
       "expo-status-bar",
       "expo-web-browser",
-      "expo-image"
+      "expo-image",
+      "expo-font",
+      "expo-asset",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "buildArchs": [
+              "arm64-v8a"
+            ],
+            "enableMinifyInReleaseBuilds": true,
+            "enableShrinkResourcesInReleaseBuilds": true
+          }
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "e45da954-faf0-47be-896c-3d295871d592"
+      }
     }
   }
 }
