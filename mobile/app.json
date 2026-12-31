@@ -1,0 +1,36 @@
+{
+  "expo": {
+    "name": "StreamMe",
+    "slug": "streamme",
+    "version": "1.0.0",
+    "scheme": "streamme",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.streamme.app"
+    },
+    "android": {
+      "package": "com.streamme.app"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-video",
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-screen-orientation",
+      "expo-status-bar",
+      "expo-web-browser",
+      "expo-image"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

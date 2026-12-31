@@ -1,0 +1,276 @@
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { formatEpisodeCode, isEpisode } from '@shared/catalog';
+import { formatDuration } from '@shared/playback';
+import type { Movie, Progress } from '@shared/types';
+import { ErrorBanner } from '@/components/ErrorBanner';
+import { PosterImage } from '@/components/PosterImage';
+import { usePreferences } from '@/context/PreferencesContext';
+import { encodeParam } from '@/lib/navigation';
+
+interface PlayerDetailsProps {
+  movie: Movie;
+  duration: number;
+  episodeCode: string;
+  collectionCount: number;
+  saved?: Progress;
+  isFavorite: boolean;
+  error: string;
+  saveError: string;
+  upNext: Movie[];
+  onRetry?: () => void;
+  onFavorite: () => void;
+  onMarkWatched: () => void;
+  onSelectNext: (movie: Movie) => void;
+}
+
+export function PlayerDetails({
+  movie,
+  duration,
+  episodeCode,
+  collectionCount,
+  saved,
+  isFavorite,
+  error,
+  saveError,
+  upNext,
+  onRetry,
+  onFavorite,
+  onMarkWatched,
+  onSelectNext,
+}: PlayerDetailsProps) {
+  const { colors } = usePreferences();
+
+  const heading =
+    isEpisode(movie) && movie.series_name
+      ? [movie.series_name, episodeCode].filter(Boolean).join(' · ')
+      : movie.title;
+  const subTitle = isEpisode(movie) ? movie.episode_title || movie.title : '';
+  const metaParts = [
+    !isEpisode(movie) ? movie.year : null,
+    formatDuration(duration || movie.duration_seconds),
+    movie.folder || null,
+  ].filter(Boolean);
+  const overview = movie.overview || movie.series_overview || '';
+
+  return (
+    <ScrollView contentContainerStyle={styles.content}>
+      {error ? (
+        <View style={styles.errorWrap}>
+          <ErrorBanner message={error} />
+          {onRetry ? (
+            <Pressable
+              onPress={onRetry}
+              style={[
+                styles.retryBtn,
+                { backgroundColor: colors.invBg, borderColor: colors.invBg },
+              ]}
+            >
+              <Text style={[styles.chipText, { color: colors.invFg }]}>Retry</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+
+      {saveError ? <ErrorBanner message={saveError} /> : null}
+
+      <View style={styles.titleBlock}>
+        <Text style={[styles.title, { color: colors.text }]}>{heading}</Text>
+        {subTitle ? <Text style={[styles.subtitle, { color: colors.text }]}>{subTitle}</Text> : null}
+        {metaParts.length > 0 ? (
+          <Text style={[styles.meta, { color: colors.muted }]}>{metaParts.join(' · ')}</Text>
+        ) : null}
+      </View>
+
+      <View style={styles.chips}>
+        <Pressable
+          onPress={onFavorite}
+          style={[
+            styles.chip,
+            isFavorite
+              ? { backgroundColor: colors.invBg, borderColor: colors.invBg }
+              : { backgroundColor: 'transparent', borderColor: colors.borderStrong },
+          ]}
+        >
+          <Ionicons
+            name={isFavorite ? 'heart' : 'heart-outline'}
+            size={14}
+            color={isFavorite ? colors.invFg : colors.text}
+          />
+          <Text style={[styles.chipText, { color: isFavorite ? colors.invFg : colors.text }]}>
+            {isFavorite ? 'In My List' : 'My List'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={onMarkWatched}
+          style={[
+            styles.chip,
+            saved?.completed
+              ? { backgroundColor: colors.invBg, borderColor: colors.invBg }
+              : { backgroundColor: 'transparent', borderColor: colors.borderStrong },
+          ]}
+        >
+          <Ionicons
+            name={saved?.completed ? 'checkmark-circle' : 'checkmark-circle-outline'}
+            size={14}
+            color={saved?.completed ? colors.invFg : colors.text}
+          />
+          <Text style={[styles.chipText, { color: saved?.completed ? colors.invFg : colors.text }]}>
+            {saved?.completed ? 'Watched' : 'Mark watched'}
+          </Text>
+        </Pressable>
+
+        {isEpisode(movie) && movie.series_name ? (
+          <Pressable
+            onPress={() =>
+              router.push({
+                pathname: '/series/[name]',
+                params: { name: encodeParam(movie.series_name!) },
+              })
+            }
+            style={[styles.chip, { borderColor: colors.borderStrong }]}
+          >
+            <Ionicons name="albums-outline" size={14} color={colors.text} />
+            <Text style={[styles.chipText, { color: colors.text }]}>All episodes</Text>
+          </Pressable>
+        ) : !isEpisode(movie) && movie.collection_name && collectionCount >= 2 ? (
+          <Pressable
+            onPress={() =>
+              router.push({
+                pathname: '/collection/[name]',
+                params: { name: encodeParam(movie.collection_name!) },
+              })
+            }
+            style={[styles.chip, { borderColor: colors.borderStrong }]}
+          >
+            <Ionicons name="layers-outline" size={14} color={colors.text} />
+            <Text style={[styles.chipText, { color: colors.text }]}>{movie.collection_name}</Text>
+          </Pressable>
+        ) : null}
+      </View>
+
+      {overview ? (
+        <Text style={[styles.overview, { color: colors.muted }]}>{overview}</Text>
+      ) : null}
+
+      {upNext.length > 0 ? (
+        <View style={styles.upNextSection}>
+          <Text style={[styles.upNextHeading, { color: colors.text }]}>Up Next</Text>
+          <FlatList
+            data={upNext}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            keyExtractor={(m) => m.drive_file_id}
+            contentContainerStyle={styles.upNextList}
+            renderItem={({ item }) => {
+              const label = isEpisode(item) ? item.series_name || item.title : item.title;
+              const meta = isEpisode(item)
+                ? [formatEpisodeCode(item.season, item.episode), item.episode_title || item.title]
+                    .filter(Boolean)
+                    .join(' · ')
+                : [item.year, formatDuration(item.duration_seconds)].filter(Boolean).join(' · ');
+              return (
+                <Pressable
+                  onPress={() => onSelectNext(item)}
+                  style={({ pressed }) => [styles.upNextCard, { opacity: pressed ? 0.8 : 1 }]}
+                >
+                  <PosterImage movie={item} fallbackTitle={label} />
+                  <Text style={[styles.upNextTitle, { color: colors.text }]} numberOfLines={1}>
+                    {label}
+                  </Text>
+                  {meta ? (
+                    <Text style={[styles.upNextMeta, { color: colors.muted }]} numberOfLines={1}>
+                      {meta}
+                    </Text>
+                  ) : null}
+                </Pressable>
+              );
+            }}
+          />
+        </View>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {
+    padding: 16,
+    gap: 14,
+    paddingBottom: 32,
+  },
+  errorWrap: {
+    gap: 8,
+    alignItems: 'flex-start',
+  },
+  retryBtn: {
+    height: 34,
+    paddingHorizontal: 14,
+    borderRadius: 6,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  titleBlock: {
+    gap: 3,
+  },
+  title: {
+    fontSize: 19,
+    fontWeight: '700',
+    letterSpacing: -0.3,
+  },
+  subtitle: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  meta: {
+    fontSize: 13,
+  },
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  chip: {
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 6,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  chipText: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  overview: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  upNextSection: {
+    gap: 10,
+    marginTop: 6,
+  },
+  upNextHeading: {
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: -0.2,
+  },
+  upNextList: {
+    gap: 12,
+  },
+  upNextCard: {
+    width: 124,
+    gap: 5,
+  },
+  upNextTitle: {
+    fontSize: 13,
+    fontWeight: '500',
+  },
+  upNextMeta: {
+    fontSize: 11,
+  },
+});
