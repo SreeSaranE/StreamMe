@@ -16,6 +16,7 @@ import {
 } from '@shared/playback';
 import type { Movie, PlaybackSpeed } from '@shared/types';
 import { useLibrary } from '@/context/LibraryContext';
+import type { DownloadedAudioFile } from '@/lib/downloads';
 import type { AudioChoice } from './types';
 
 interface UseSidecarAudioOptions {
@@ -23,6 +24,8 @@ interface UseSidecarAudioOptions {
   videoPlayer: VideoPlayer;
   muted: boolean;
   speed: PlaybackSpeed;
+  localAudioTracks?: Record<string, DownloadedAudioFile>;
+  isOffline?: boolean;
   onPlayingChange: (playing: boolean) => void;
   onError: (msg: string) => void;
 }
@@ -36,6 +39,8 @@ export function useSidecarAudio({
   videoPlayer,
   muted,
   speed,
+  localAudioTracks,
+  isOffline = false,
   onPlayingChange,
   onError,
 }: UseSidecarAudioOptions) {
@@ -43,7 +48,13 @@ export function useSidecarAudio({
   const syncStateRef = useRef<AudioSyncState>(initialAudioSyncState());
   const seekSeqRef = useRef(0);
   const seekInFlightRef = useRef(false);
-  const sidecarAudioTracks = useMemo(() => movie.audio_tracks ?? [], [movie.audio_tracks]);
+  const sidecarAudioTracks = useMemo(() => {
+    const tracks = movie.audio_tracks ?? [];
+    if (isOffline) {
+      return tracks.filter((t) => Boolean(localAudioTracks?.[t.id]?.localUri));
+    }
+    return tracks;
+  }, [movie.audio_tracks, localAudioTracks, isOffline]);
 
   const [nativeAudioTracks, setNativeAudioTracks] = useState<ExpoAudioTrack[]>([]);
   const [selectedAudioKey, setSelectedAudioKey] = useState<string>('default');
@@ -91,13 +102,21 @@ export function useSidecarAudio({
   }, [selectedAudioKey, sidecarAudioTracks]);
 
   const sidecarSource = useMemo<AudioSource>(() => {
-    if (!activeSidecarAudio || !driveToken?.value) return null;
+    if (!activeSidecarAudio) return null;
+    const localUri = localAudioTracks?.[activeSidecarAudio.id]?.localUri;
+    if (localUri) {
+      return {
+        uri: localUri,
+        name: activeSidecarAudio.label,
+      };
+    }
+    if (!driveToken?.value) return null;
     return {
       uri: driveMediaUrl(activeSidecarAudio.id),
       headers: { Authorization: `Bearer ${driveToken.value}` },
       name: activeSidecarAudio.label,
     };
-  }, [activeSidecarAudio, driveToken?.value]);
+  }, [activeSidecarAudio, localAudioTracks, driveToken?.value]);
 
   const audioPlayer = useAudioPlayer(sidecarSource, { updateInterval: 250 });
   const audioStatus = useAudioPlayerStatus(audioPlayer);

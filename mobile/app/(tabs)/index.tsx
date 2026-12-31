@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
 import { useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -21,6 +21,7 @@ import {
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { BrowseRow, MovieRow } from '@/components/MovieCard';
+import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
 import { encodeParam } from '@/lib/navigation';
@@ -31,6 +32,7 @@ export default function HomeScreen() {
     progress,
     favorites,
     folders,
+    ready,
     syncing,
     error,
     sync,
@@ -39,6 +41,7 @@ export default function HomeScreen() {
     clearProgress,
   } = useLibrary();
   const { colors } = usePreferences();
+  const { activeCount } = useDownloads();
 
   const continuing = useMemo(() => getContinueWatching(movies, progress), [movies, progress]);
   const myListItems = useMemo(
@@ -81,11 +84,27 @@ export default function HomeScreen() {
     folderRows.some((r) => r.items.length > 0) ||
     rootItems.length > 0;
 
+  if (!ready) {
+    return <Redirect href="/downloads" />;
+  }
+
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]} edges={['top']}>
       <View style={[styles.topBar, { borderBottomColor: colors.border }]}>
         <Text style={[styles.heading, { color: colors.text }]}>StreamMe</Text>
         <View style={styles.topActions}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Downloads"
+            hitSlop={8}
+            onPress={() => router.push('/downloads')}
+            style={styles.iconBtn}
+          >
+            <Ionicons name="download-outline" size={20} color={colors.text} />
+            {activeCount > 0 ? (
+              <View style={[styles.badgeDot, { backgroundColor: colors.text }]} />
+            ) : null}
+          </Pressable>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="Watch History"
@@ -231,6 +250,14 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  badgeDot: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 7,
+    height: 7,
+    borderRadius: 4,
   },
   content: {
     paddingTop: 16,

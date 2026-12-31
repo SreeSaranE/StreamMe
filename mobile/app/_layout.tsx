@@ -1,16 +1,46 @@
 import { StatusBar } from 'expo-status-bar';
-import { Stack } from 'expo-router';
+import { router, Stack } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { DownloadsProvider, useDownloads } from '@/context/DownloadsContext';
 import { LibraryProvider, useLibrary } from '@/context/LibraryContext';
 import { PreferencesProvider, usePreferences } from '@/context/PreferencesContext';
 import SignInScreen from './sign-in';
 
 function AppGate() {
   const { session, signOut } = useAuth();
-  const { ready, denied, error, retry } = useLibrary();
+  const { ready, denied, error, isConnected, retry } = useLibrary();
+  const { completedDownloads, loaded: downloadsLoaded } = useDownloads();
   const { colors, resolvedTheme } = usePreferences();
+  const [offlineBrowsing, setOfflineBrowsing] = useState(false);
+
+  useEffect(() => {
+    if (!session || ready) {
+      setOfflineBrowsing(false);
+    }
+  }, [session, ready]);
+
+  useEffect(() => {
+    if (
+      session &&
+      !ready &&
+      !denied &&
+      error &&
+      downloadsLoaded &&
+      !isConnected &&
+      completedDownloads.length > 0
+    ) {
+      setOfflineBrowsing(true);
+    }
+  }, [session, ready, denied, error, downloadsLoaded, isConnected, completedDownloads.length]);
+
+  useEffect(() => {
+    if (offlineBrowsing && !ready) {
+      router.replace('/downloads');
+    }
+  }, [offlineBrowsing, ready]);
 
   if (session === undefined) {
     return (
@@ -54,7 +84,7 @@ function AppGate() {
     );
   }
 
-  if (!ready) {
+  if (!ready && !offlineBrowsing) {
     return (
       <SafeAreaView style={[styles.center, { backgroundColor: colors.bg }]}>
         <StatusBar style={resolvedTheme === 'dark' ? 'light' : 'dark'} />
@@ -79,6 +109,16 @@ function AppGate() {
                   <Text style={[styles.btnText, { color: colors.text }]}>Sign out</Text>
                 </Pressable>
               </View>
+              {completedDownloads.length > 0 ? (
+                <Pressable
+                  onPress={() => setOfflineBrowsing(true)}
+                  style={[styles.btn, styles.offlineBtn, { borderColor: colors.borderStrong }]}
+                >
+                  <Text style={[styles.btnText, { color: colors.text }]}>
+                    Open Downloads ({completedDownloads.length})
+                  </Text>
+                </Pressable>
+              ) : null}
             </>
           ) : (
             <>
@@ -102,6 +142,7 @@ function AppGate() {
         <Stack.Screen name="collection/[name]" />
         <Stack.Screen name="series/[name]" />
         <Stack.Screen name="history" />
+        <Stack.Screen name="downloads" />
         <Stack.Screen name="watch/[id]" />
       </Stack>
     </>
@@ -114,7 +155,9 @@ export default function RootLayout() {
       <PreferencesProvider>
         <AuthProvider>
           <LibraryProvider>
-            <AppGate />
+            <DownloadsProvider>
+              <AppGate />
+            </DownloadsProvider>
           </LibraryProvider>
         </AuthProvider>
       </PreferencesProvider>
@@ -173,6 +216,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  offlineBtn: {
+    width: '100%',
+    marginTop: 2,
   },
   btnText: {
     fontSize: 14,

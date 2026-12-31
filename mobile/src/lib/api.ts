@@ -8,6 +8,7 @@ import {
   type LibraryData,
 } from '@shared/api-core';
 import type { DriveToken, Movie, Progress } from '@shared/types';
+import { clearAllDownloadsOnDisk, clearPendingDeletes, clearPendingProgress } from './downloads';
 import { supabase } from './supabase';
 
 export { ApiError, driveMediaUrl, type DriveToken, type LibraryData };
@@ -112,6 +113,12 @@ export function buildDriveImageSource(
 
 export async function signOutMobile(): Promise<void> {
   tokenManager.clear();
-  await Promise.allSettled([Image.clearMemoryCache(), Image.clearDiskCache()]);
+  await Promise.allSettled([
+    Image.clearMemoryCache(),
+    Image.clearDiskCache(),
+    clearAllDownloadsOnDisk(),
+    clearPendingProgress(),
+    clearPendingDeletes(),
+  ]);
   await supabase.auth.signOut();
 }

@@ -25,6 +25,7 @@ import {
   shouldShowUpNextPrompt,
 } from '@shared/playback';
 import type { DriveToken, Movie, PlaybackSpeed } from '@shared/types';
+import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
 import { PlayerDetails } from './PlayerDetails';
@@ -54,11 +55,20 @@ export function NativePlayer({
 }: NativePlayerProps) {
   useKeepAwake();
 
-  const { driveToken, refreshDriveToken, toggleFavorite } = useLibrary();
+  const { driveToken, offline, isConnected, refreshDriveToken, toggleFavorite } = useLibrary();
+  const { getCompletedDownload } = useDownloads();
   const { colors } = usePreferences();
   const insets = useSafeAreaInsets();
   const { width: winWidth } = useWindowDimensions();
   const fullscreen = useFullscreenOrientation();
+
+  const isOffline = offline || !isConnected;
+  const completedDownload = getCompletedDownload(movie.drive_file_id);
+  const localVideoUri = completedDownload?.videoUri ?? null;
+  const [playingLocalUri, setPlayingLocalUri] = useState<string | null>(localVideoUri);
+  const isLocalPlayback = Boolean(playingLocalUri);
+  const isLocalPlaybackRef = useRef(isLocalPlayback);
+  isLocalPlaybackRef.current = isLocalPlayback;
 
   const [playing, setPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
@@ -99,7 +109,11 @@ export function NativePlayer({
       ? [movie.series_name, episodeCode, movie.episode_title].filter(Boolean).join(' · ')
       : movie.title;
 
-  const upNext = useMemo(() => getUpNext(movie, movies), [movie, movies]);
+  const upNext = useMemo(() => {
+    const list = getUpNext(movie, movies);
+    if (!isOffline) return list;
+    return list.filter((item) => Boolean(getCompletedDownload(item.drive_file_id)));
+  }, [movie, movies, isOffline, getCompletedDownload]);
   const nextItem = upNext[0] ?? null;
   const nextItemLabel = nextItem
     ? isEpisode(nextItem)
@@ -115,21 +129,46 @@ export function NativePlayer({
       .length;
   }, [movie, movies]);
 
-  const buildVideoSource = useCallback(
-    (tok: DriveToken): VideoSource => ({
-      uri: driveMediaUrl(movie.drive_file_id),
-      headers: { Authorization: `Bearer ${tok.value}` },
+  const buildRemoteVideoSource = useCallback(
+    (tok: DriveToken | null): VideoSource => {
+      if (!tok?.value) return null;
+      return {
+        uri: driveMediaUrl(movie.drive_file_id),
+        headers: { Authorization: `Bearer ${tok.value}` },
+        contentType: 'progressive',
+        metadata: {
+          title: stageTitle,
+          artist: movie.series_name || movie.folder || 'StreamMe',
+        },
+      };
+    },
+    [movie.drive_file_id, movie.series_name, movie.folder, stageTitle],
+  );
+
+  const buildLocalVideoSource = useCallback(
+    (uri: string): VideoSource => ({
+      uri,
       contentType: 'progressive',
       metadata: {
         title: stageTitle,
         artist: movie.series_name || movie.folder || 'StreamMe',
       },
     }),
-    [movie.drive_file_id, movie.series_name, movie.folder, stageTitle],
+    [movie.series_name, movie.folder, stageTitle],
+  );
+
+  const buildVideoSource = useCallback(
+    (tok: DriveToken | null): VideoSource =>
+      playingLocalUri ? buildLocalVideoSource(playingLocalUri) : buildRemoteVideoSource(tok),
+    [playingLocalUri, buildLocalVideoSource, buildRemoteVideoSource],
   );
 
   const initialSourceRef = useRef<VideoSource>(
-    driveToken?.value ? buildVideoSource(driveToken) : null,
+    localVideoUri
+      ? buildLocalVideoSource(localVideoUri)
+      : driveToken?.value
+        ? buildRemoteVideoSource(driveToken)
+        : null,
   );
 
   const videoPlayer = useVideoPlayer(initialSourceRef.current, (p) => {
@@ -145,6 +184,8 @@ export function NativePlayer({
   const subtitles = useMobileSubtitles({
     movie,
     autoSubtitles: prefs.autoSubtitles,
+    localSubtitles: completedDownload?.subtitles,
+    isOffline,
   });
 
   const audio = useSidecarAudio({
@@ -152,6 +193,8 @@ export function NativePlayer({
     videoPlayer,
     muted: false,
     speed,
+    localAudioTracks: completedDownload?.audioTracks,
+    isOffline,
     onPlayingChange: setPlaying,
     onError: setError,
   });
@@ -205,8 +248,10 @@ export function NativePlayer({
         const nextTok = await refreshDriveToken(force, failedToken);
         setActiveToken(nextTok);
         activeTokenRef.current = nextTok;
+        setPlayingLocalUri(null);
+        isLocalPlaybackRef.current = false;
         setError('');
-        await videoPlayer.replaceAsync(buildVideoSource(nextTok));
+        await videoPlayer.replaceAsync(buildRemoteVideoSource(nextTok));
         return true;
       } catch (e) {
         pendingRestoreRef.current = null;
@@ -219,22 +264,39 @@ export function NativePlayer({
         replacingRef.current = false;
       }
     },
-    [refreshDriveToken, videoPlayer, buildVideoSource],
+    [refreshDriveToken, videoPlayer, buildRemoteVideoSource],
   );
 
   const replaceRef = useRef(replaceWithFreshToken);
   replaceRef.current = replaceWithFreshToken;
 
-  // If mounted without a cached Drive token, load one immediately.
+  // Handle download removal while playing that local file.
   useEffect(() => {
-    if (!initialSourceRef.current) {
+    if (!playingLocalUri || localVideoUri) return;
+    setPlayingLocalUri(null);
+    isLocalPlaybackRef.current = false;
+    if (isOffline) {
+      try {
+        videoPlayer.pause();
+      } catch {
+        // Ignore if released.
+      }
+      setError('This download was removed.');
+    } else {
+      void replaceRef.current(false);
+    }
+  }, [playingLocalUri, localVideoUri, isOffline, videoPlayer]);
+
+  // If mounted without a cached Drive token (and not playing locally), load one immediately.
+  useEffect(() => {
+    if (!isLocalPlayback && !initialSourceRef.current) {
       void replaceWithFreshToken(false);
     }
-  }, [replaceWithFreshToken]);
+  }, [isLocalPlayback, replaceWithFreshToken]);
 
   // Schedule proactive Drive token refresh before 1-hour expiry.
   useEffect(() => {
-    if (!activeToken?.expiresAt) return;
+    if (isLocalPlayback || !activeToken?.expiresAt) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -256,10 +318,11 @@ export function NativePlayer({
       cancelled = true;
       if (timer) clearTimeout(timer);
     };
-  }, [activeToken?.value, activeToken?.expiresAt]);
+  }, [isLocalPlayback, activeToken?.value, activeToken?.expiresAt]);
 
   // Refresh token on foreground resume if close to expiry.
   useEffect(() => {
+    if (isLocalPlayback) return;
     const sub = AppState.addEventListener('change', (state) => {
       if (state !== 'active') return;
       const tok = activeTokenRef.current;
@@ -268,7 +331,7 @@ export function NativePlayer({
       }
     });
     return () => sub.remove();
-  }, []);
+  }, [isLocalPlayback]);
 
   // Subscribe to expo-video player events.
   useEffect(() => {
@@ -356,14 +419,16 @@ export function NativePlayer({
             audioBuffering: false,
             resumeAfterAudio: false,
           });
-          if (!retriedErrorTokenRef.current) {
+          if (!isLocalPlaybackRef.current && !retriedErrorTokenRef.current) {
             retriedErrorTokenRef.current = true;
             void replaceRef.current(true, activeTokenRef.current?.value);
             return;
           }
           setError(
             payload.error?.message ||
-              'Cannot play this file. Check codec compatibility or Drive access.',
+              (isLocalPlaybackRef.current
+                ? 'Cannot play this downloaded file. Try removing and downloading it again.'
+                : 'Cannot play this file. Check codec compatibility or Drive access.'),
           );
         }
       }),
@@ -617,10 +682,19 @@ export function NativePlayer({
   }, [subtitles, scheduleHide]);
 
   const handleRetry = useCallback(() => {
+    if (isLocalPlayback) {
+      setError('');
+      try {
+        void videoPlayer.replaceAsync(buildVideoSource(null));
+      } catch {
+        // Ignore if released.
+      }
+      return;
+    }
     retriedErrorTokenRef.current = false;
     setError('');
     void replaceWithFreshToken(true, activeTokenRef.current?.value);
-  }, [replaceWithFreshToken]);
+  }, [isLocalPlayback, videoPlayer, buildVideoSource, replaceWithFreshToken]);
 
   const handleStageLayout = (e: LayoutChangeEvent) => {
     stageWidthRef.current = e.nativeEvent.layout.width;

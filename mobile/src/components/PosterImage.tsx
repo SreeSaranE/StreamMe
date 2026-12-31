@@ -2,6 +2,7 @@ import { Image } from 'expo-image';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import type { Movie } from '@shared/types';
+import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
 import { buildDriveImageSource } from '@/lib/api';
@@ -14,12 +15,17 @@ interface PosterImageProps {
 
 export function PosterImage({ movie, fallbackTitle, style }: PosterImageProps) {
   const { driveToken, refreshDriveToken } = useLibrary();
+  const { getCompletedDownload } = useDownloads();
   const { colors } = usePreferences();
   const [failed, setFailed] = useState(false);
   const retriedFileRef = useRef<string | null>(null);
 
-  const isDriveSidecar = Boolean(movie.poster_file_id && movie.poster_mime_type);
-  const source = useMemo(() => buildDriveImageSource(movie, driveToken), [movie, driveToken]);
+  const localPosterUri = getCompletedDownload(movie.drive_file_id)?.posterUri ?? null;
+  const isDriveSidecar = !localPosterUri && Boolean(movie.poster_file_id && movie.poster_mime_type);
+  const source = useMemo(
+    () => (localPosterUri ? { uri: localPosterUri } : buildDriveImageSource(movie, driveToken)),
+    [localPosterUri, movie, driveToken],
+  );
   const uri = source && typeof source === 'object' && 'uri' in source ? source.uri : '';
 
   useEffect(() => {
@@ -28,6 +34,7 @@ export function PosterImage({ movie, fallbackTitle, style }: PosterImageProps) {
 
   const handleError = () => {
     if (
+      !localPosterUri &&
       isDriveSidecar &&
       movie.poster_file_id &&
       driveToken?.value &&
@@ -55,7 +62,7 @@ export function PosterImage({ movie, fallbackTitle, style }: PosterImageProps) {
           source={source}
           style={StyleSheet.absoluteFill}
           contentFit="cover"
-          cachePolicy={isDriveSidecar ? 'memory' : 'memory-disk'}
+          cachePolicy={localPosterUri || isDriveSidecar ? 'memory' : 'memory-disk'}
           transition={150}
           onLoad={() => {
             retriedFileRef.current = null;

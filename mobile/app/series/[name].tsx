@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   EXTRA_SEASON,
@@ -15,12 +15,15 @@ import {
   sortSeasons,
 } from '@shared/catalog';
 import { formatDuration } from '@shared/playback';
+import type { Movie } from '@shared/types';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { PosterImage } from '@/components/PosterImage';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
+import { formatBytes } from '@/lib/downloads';
 import { decodeParam } from '@/lib/navigation';
 
 export default function SeriesScreen() {
@@ -35,7 +38,79 @@ export default function SeriesScreen() {
     toggleFavoriteGroup,
     clearProgress,
   } = useLibrary();
+  const {
+    getDownload,
+    openDownloadModal,
+    pauseDownload,
+    resumeDownload,
+    cancelDownload,
+    removeDownload,
+  } = useDownloads();
   const { colors } = usePreferences();
+
+  const handleEpisodeDownload = (ep: Movie) => {
+    const rec = getDownload(ep.drive_file_id);
+    if (!rec) {
+      openDownloadModal(ep);
+      return;
+    }
+    const pct =
+      rec.totalBytes > 0 ? Math.min(100, Math.round((rec.bytesWritten / rec.totalBytes) * 100)) : 0;
+    if (rec.status === 'queued') {
+      Alert.alert('Download queued', ep.title, [
+        { text: 'Keep waiting', style: 'cancel' },
+        {
+          text: 'Cancel',
+          style: 'destructive',
+          onPress: () => void cancelDownload(ep.drive_file_id),
+        },
+      ]);
+    } else if (rec.status === 'downloading') {
+      Alert.alert('Downloading', `${ep.title} (${pct}%)`, [
+        { text: 'Continue', style: 'cancel' },
+        { text: 'Pause', onPress: () => void pauseDownload(ep.drive_file_id) },
+        {
+          text: 'Cancel',
+          style: 'destructive',
+          onPress: () => void cancelDownload(ep.drive_file_id),
+        },
+      ]);
+    } else if (rec.status === 'paused') {
+      Alert.alert('Download paused', `${ep.title} (${pct}%)`, [
+        { text: 'Close', style: 'cancel' },
+        { text: 'Resume', onPress: () => resumeDownload(ep.drive_file_id) },
+        {
+          text: 'Cancel',
+          style: 'destructive',
+          onPress: () => void cancelDownload(ep.drive_file_id),
+        },
+      ]);
+    } else if (rec.status === 'error') {
+      Alert.alert(
+        'Download failed',
+        rec.error || 'Could not download this episode.',
+        [
+          {
+            text: 'Remove',
+            style: 'destructive',
+            onPress: () => void cancelDownload(ep.drive_file_id),
+          },
+          { text: 'Reconfigure', onPress: () => openDownloadModal(ep) },
+          { text: 'Retry', onPress: () => resumeDownload(ep.drive_file_id) },
+        ],
+        { cancelable: true },
+      );
+    } else {
+      Alert.alert('Downloaded', `${ep.title} (${formatBytes(rec.totalBytes)})`, [
+        { text: 'Keep', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => void removeDownload(ep.drive_file_id),
+        },
+      ]);
+    }
+  };
 
   const key = series.trim().toLowerCase();
   const episodes = useMemo(
@@ -219,6 +294,23 @@ export default function SeriesScreen() {
                 ? Math.min(100, Math.round((p.position_seconds / p.duration_seconds) * 100))
                 : 0;
             const liked = favorites.has(ep.drive_file_id);
+            const dl = getDownload(ep.drive_file_id);
+            const dlIcon: keyof typeof Ionicons.glyphMap = !dl
+              ? 'download-outline'
+              : dl.status === 'queued'
+                ? 'time-outline'
+                : dl.status === 'downloading'
+                  ? 'pause-circle-outline'
+                  : dl.status === 'paused'
+                    ? 'play-circle-outline'
+                    : dl.status === 'error'
+                      ? 'alert-circle-outline'
+                      : 'checkmark-circle';
+            const dlColor = !dl
+              ? colors.muted
+              : dl.status === 'error'
+                ? colors.danger
+                : colors.text;
             const epCode =
               ep.episode != null
                 ? `E${String(ep.episode).padStart(2, '0')}`
@@ -281,6 +373,20 @@ export default function SeriesScreen() {
                     <Ionicons name="close" size={16} color={colors.muted} />
                   </Pressable>
                 ) : null}
+
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel={
+                    dl?.status === 'completed'
+                      ? `${ep.title} downloaded`
+                      : `Download ${ep.title}`
+                  }
+                  hitSlop={6}
+                  onPress={() => handleEpisodeDownload(ep)}
+                  style={styles.epIconBtn}
+                >
+                  <Ionicons name={dlIcon} size={16} color={dlColor} />
+                </Pressable>
 
                 <Pressable
                   accessibilityRole="button"

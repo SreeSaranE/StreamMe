@@ -1,12 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatEpisodeCode, isEpisode } from '@shared/catalog';
 import { formatDuration } from '@shared/playback';
 import type { Movie, Progress } from '@shared/types';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { PosterImage } from '@/components/PosterImage';
+import { useDownloads } from '@/context/DownloadsContext';
 import { usePreferences } from '@/context/PreferencesContext';
+import { formatBytes } from '@/lib/downloads';
 import { encodeParam } from '@/lib/navigation';
 
 interface PlayerDetailsProps {
@@ -41,6 +43,117 @@ export function PlayerDetails({
   onSelectNext,
 }: PlayerDetailsProps) {
   const { colors } = usePreferences();
+  const {
+    getDownload,
+    openDownloadModal,
+    pauseDownload,
+    resumeDownload,
+    cancelDownload,
+    removeDownload,
+  } = useDownloads();
+
+  const download = getDownload(movie.drive_file_id);
+  const downloadPct =
+    download && download.totalBytes > 0
+      ? Math.min(100, Math.round((download.bytesWritten / download.totalBytes) * 100))
+      : 0;
+
+  const handleDownloadPress = () => {
+    if (!download) {
+      openDownloadModal(movie);
+      return;
+    }
+    if (download.status === 'queued') {
+      Alert.alert('Download queued', movie.title, [
+        { text: 'Keep waiting', style: 'cancel' },
+        {
+          text: 'Cancel download',
+          style: 'destructive',
+          onPress: () => void cancelDownload(movie.drive_file_id),
+        },
+      ]);
+      return;
+    }
+    if (download.status === 'downloading') {
+      Alert.alert('Downloading', `${downloadPct}% complete`, [
+        { text: 'Continue', style: 'cancel' },
+        { text: 'Pause', onPress: () => void pauseDownload(movie.drive_file_id) },
+        {
+          text: 'Cancel',
+          style: 'destructive',
+          onPress: () => void cancelDownload(movie.drive_file_id),
+        },
+      ]);
+      return;
+    }
+    if (download.status === 'paused') {
+      Alert.alert('Download paused', `${downloadPct}% complete`, [
+        { text: 'Close', style: 'cancel' },
+        { text: 'Resume', onPress: () => resumeDownload(movie.drive_file_id) },
+        {
+          text: 'Cancel',
+          style: 'destructive',
+          onPress: () => void cancelDownload(movie.drive_file_id),
+        },
+      ]);
+      return;
+    }
+    if (download.status === 'error') {
+      Alert.alert(
+        'Download failed',
+        download.error || 'Could not download this video.',
+        [
+          {
+            text: 'Remove',
+            style: 'destructive',
+            onPress: () => void cancelDownload(movie.drive_file_id),
+          },
+          { text: 'Reconfigure', onPress: () => openDownloadModal(movie) },
+          { text: 'Retry', onPress: () => resumeDownload(movie.drive_file_id) },
+        ],
+        { cancelable: true },
+      );
+      return;
+    }
+    Alert.alert(
+      'Downloaded',
+      `Saved on this device (${formatBytes(download.totalBytes)}).`,
+      [
+        { text: 'Keep', style: 'cancel' },
+        {
+          text: 'Remove',
+          style: 'destructive',
+          onPress: () => void removeDownload(movie.drive_file_id),
+        },
+      ],
+    );
+  };
+
+  const downloadIcon: keyof typeof Ionicons.glyphMap = !download
+    ? 'download-outline'
+    : download.status === 'queued'
+      ? 'time-outline'
+      : download.status === 'downloading'
+        ? 'pause-circle-outline'
+        : download.status === 'paused'
+          ? 'play-circle-outline'
+          : download.status === 'error'
+            ? 'alert-circle-outline'
+            : 'checkmark-circle';
+
+  const downloadLabel = !download
+    ? 'Download'
+    : download.status === 'queued'
+      ? 'Queued'
+      : download.status === 'downloading'
+        ? `${downloadPct}%`
+        : download.status === 'paused'
+          ? `Paused ${downloadPct}%`
+          : download.status === 'error'
+            ? 'Retry download'
+            : 'Downloaded';
+
+  const isDownloaded = download?.status === 'completed';
 
   const heading =
     isEpisode(movie) && movie.series_name
@@ -119,6 +232,36 @@ export function PlayerDetails({
           />
           <Text style={[styles.chipText, { color: saved?.completed ? colors.invFg : colors.text }]}>
             {saved?.completed ? 'Watched' : 'Mark watched'}
+          </Text>
+        </Pressable>
+
+        <Pressable
+          onPress={handleDownloadPress}
+          style={[
+            styles.chip,
+            isDownloaded
+              ? { backgroundColor: colors.invBg, borderColor: colors.invBg }
+              : { backgroundColor: 'transparent', borderColor: colors.borderStrong },
+          ]}
+        >
+          <Ionicons
+            name={downloadIcon}
+            size={14}
+            color={isDownloaded ? colors.invFg : download?.status === 'error' ? colors.danger : colors.text}
+          />
+          <Text
+            style={[
+              styles.chipText,
+              {
+                color: isDownloaded
+                  ? colors.invFg
+                  : download?.status === 'error'
+                    ? colors.danger
+                    : colors.text,
+              },
+            ]}
+          >
+            {downloadLabel}
           </Text>
         </Pressable>
 

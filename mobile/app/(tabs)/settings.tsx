@@ -15,8 +15,10 @@ import {
 import type { Movie } from '@shared/types';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { useAuth } from '@/context/AuthContext';
+import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
+import { formatBytes } from '@/lib/downloads';
 
 const THEME_LABELS: Record<ThemeMode, string> = {
   light: 'Light',
@@ -50,6 +52,7 @@ function formatLastSynced(movies: Movie[]): string {
 export default function SettingsScreen() {
   const { session, signOut } = useAuth();
   const { movies, syncing, error, sync } = useLibrary();
+  const { completedDownloads, totalBytesUsed } = useDownloads();
   const { prefs, colors, updatePrefs } = usePreferences();
 
   const countLabel = `${movies.length} video${movies.length === 1 ? '' : 's'}`;
@@ -264,6 +267,22 @@ export default function SettingsScreen() {
           </View>
 
           <Pressable
+            onPress={() => router.push('/downloads')}
+            style={[styles.linkRow, { borderTopWidth: 1, borderTopColor: colors.border }]}
+          >
+            <View style={styles.linkBody}>
+              <Text style={[styles.label, { color: colors.text }]}>Downloads</Text>
+              {completedDownloads.length > 0 ? (
+                <Text style={[styles.hint, { color: colors.muted }]}>
+                  {completedDownloads.length} video{completedDownloads.length === 1 ? '' : 's'} ·{' '}
+                  {formatBytes(totalBytesUsed)}
+                </Text>
+              ) : null}
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.muted} />
+          </Pressable>
+
+          <Pressable
             onPress={() => router.push('/history')}
             style={[styles.linkRow, { borderTopWidth: 1, borderTopColor: colors.border }]}
           >
@@ -340,6 +359,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 14,
     paddingVertical: 14,
+  },
+  linkBody: {
+    flex: 1,
+    minWidth: 0,
   },
   accountRow: {
     flexDirection: 'row',

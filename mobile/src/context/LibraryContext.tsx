@@ -1,4 +1,6 @@
+import * as Network from 'expo-network';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { AppState } from 'react-native';
 import { runStartup } from '@shared/api-core';
 import type { DriveToken, Movie, Progress } from '@shared/types';
 import {
@@ -11,6 +13,14 @@ import {
   setFavoriteGroup,
   syncLibrary,
 } from '@/lib/api';
+import {
+  clearPendingDeletes,
+  clearPendingProgress,
+  loadPendingDeletes,
+  loadPendingProgress,
+  savePendingDeletes,
+  savePendingProgress,
+} from '@/lib/downloads';
 import { useAuth } from './AuthContext';
 import { usePreferences } from './PreferencesContext';
 
@@ -21,6 +31,9 @@ interface LibraryContextValue {
   folders: string[];
   driveToken: DriveToken | null;
   ready: boolean;
+  loading: boolean;
+  offline: boolean;
+  isConnected: boolean;
   syncing: boolean;
   denied: boolean;
   error: string;
@@ -35,6 +48,24 @@ interface LibraryContextValue {
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
 
+function mergeProgressWithPending(
+  remote: Record<string, Progress>,
+  pending: Record<string, Progress>,
+  pendingDeletes: string[] = [],
+): Record<string, Progress> {
+  const merged = { ...remote };
+  for (const id of pendingDeletes) {
+    delete merged[id];
+  }
+  for (const [id, row] of Object.entries(pending)) {
+    const existing = merged[id];
+    if (!existing || (row.updated_at || '') >= (existing.updated_at || '')) {
+      merged[id] = row;
+    }
+  }
+  return merged;
+}
+
 export function LibraryProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
   const { prefs } = usePreferences();
@@ -44,12 +75,21 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [driveToken, setDriveToken] = useState<DriveToken | null>(null);
   const [ready, setReady] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [offline, setOffline] = useState(false);
+  const [isConnected, setIsConnected] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [denied, setDenied] = useState(false);
   const [error, setError] = useState('');
   const [retryCount, setRetryCount] = useState(0);
 
   const syncingRef = useRef(false);
+  const flushingRef = useRef(false);
+  const pendingOpChainRef = useRef<Promise<void>>(Promise.resolve());
+  const offlineRef = useRef(offline);
+  offlineRef.current = offline;
+  const isConnectedRef = useRef(isConnected);
+  isConnectedRef.current = isConnected;
   const favoritesRef = useRef(favorites);
   favoritesRef.current = favorites;
   const progressRef = useRef(progress);
@@ -58,6 +98,14 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   syncIntervalRef.current = prefs.syncIntervalMinutes;
 
   const userId = session?.user?.id ?? null;
+  const userIdRef = useRef(userId);
+  userIdRef.current = userId;
+
+  const enqueuePendingOp = useCallback((op: () => Promise<void>): Promise<void> => {
+    const next = pendingOpChainRef.current.then(op, op);
+    pendingOpChainRef.current = next.catch(() => {});
+    return next;
+  }, []);
 
   const refreshDriveToken = useCallback(async (force = false, failedToken?: string) => {
     const next = await getDriveToken(force, failedToken);
@@ -65,10 +113,165 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     return next;
   }, []);
 
+  const flushPendingProgress = useCallback(async () => {
+    if (flushingRef.current || !userIdRef.current || !isConnectedRef.current) return;
+    flushingRef.current = true;
+    try {
+      // 1. Flush pending deletes first.
+      let deletesSnapshot: string[] = [];
+      await enqueuePendingOp(async () => {
+        deletesSnapshot = await loadPendingDeletes();
+      });
+
+      const deletedIds = new Set<string>();
+      for (const id of deletesSnapshot) {
+        if (!userIdRef.current) break;
+        try {
+          await deleteProgress(id);
+          deletedIds.add(id);
+        } catch (e) {
+          if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+            break;
+          }
+        }
+      }
+
+      if (deletedIds.size > 0) {
+        await enqueuePendingOp(async () => {
+          const latest = await loadPendingDeletes();
+          const remaining = latest.filter((id) => !deletedIds.has(id));
+          await savePendingDeletes(remaining);
+        });
+      }
+
+      // 2. Flush pending progress upserts, preserving any newer rows recorded mid-flush.
+      let pendingSnapshot: Record<string, Progress> = {};
+      await enqueuePendingOp(async () => {
+        pendingSnapshot = await loadPendingProgress();
+      });
+
+      const entries = Object.entries(pendingSnapshot);
+      if (!entries.length) return;
+
+      const flushedTimestamps = new Map<string, string>();
+      for (const [id, row] of entries) {
+        if (!userIdRef.current) break;
+        try {
+          await saveProgress(row);
+          flushedTimestamps.set(id, row.updated_at);
+        } catch (e) {
+          if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+            break;
+          }
+        }
+      }
+
+      if (flushedTimestamps.size > 0) {
+        await enqueuePendingOp(async () => {
+          const latest = await loadPendingProgress();
+          let changed = false;
+          for (const [id, ts] of flushedTimestamps.entries()) {
+            if (latest[id] && latest[id].updated_at === ts) {
+              delete latest[id];
+              changed = true;
+            }
+          }
+          if (changed) {
+            await savePendingProgress(latest);
+          }
+        });
+      }
+    } finally {
+      flushingRef.current = false;
+    }
+  }, [enqueuePendingOp]);
+
+  const queuePendingProgress = useCallback(
+    (row: Progress) =>
+      enqueuePendingOp(async () => {
+        const [pending, deletes] = await Promise.all([loadPendingProgress(), loadPendingDeletes()]);
+        pending[row.drive_file_id] = row;
+        const nextDeletes = deletes.filter((id) => id !== row.drive_file_id);
+        await Promise.all([
+          savePendingProgress(pending),
+          nextDeletes.length !== deletes.length ? savePendingDeletes(nextDeletes) : Promise.resolve(),
+        ]);
+      }),
+    [enqueuePendingOp],
+  );
+
+  const queuePendingDelete = useCallback(
+    (driveFileId: string) =>
+      enqueuePendingOp(async () => {
+        const [pending, deletes] = await Promise.all([loadPendingProgress(), loadPendingDeletes()]);
+        if (pending[driveFileId]) {
+          delete pending[driveFileId];
+          await savePendingProgress(pending);
+        }
+        if (!deletes.includes(driveFileId)) {
+          await savePendingDeletes([...deletes, driveFileId]);
+        }
+      }),
+    [enqueuePendingOp],
+  );
+
+  const dequeuePendingProgressAndDelete = useCallback(
+    (driveFileId: string) =>
+      enqueuePendingOp(async () => {
+        const [pending, deletes] = await Promise.all([loadPendingProgress(), loadPendingDeletes()]);
+        if (pending[driveFileId]) {
+          delete pending[driveFileId];
+          await savePendingProgress(pending);
+        }
+        if (deletes.includes(driveFileId)) {
+          await savePendingDeletes(deletes.filter((id) => id !== driveFileId));
+        }
+      }),
+    [enqueuePendingOp],
+  );
+
+  useEffect(() => {
+    let active = true;
+
+    const applyState = (connected: boolean | undefined, reachable: boolean | null | undefined) => {
+      const online = connected !== false && reachable !== false;
+      if (active) {
+        setIsConnected(online);
+      }
+      if (online && userIdRef.current) {
+        void flushPendingProgress();
+      }
+    };
+
+    Network.getNetworkStateAsync()
+      .then((state) => applyState(state.isConnected, state.isInternetReachable))
+      .catch(() => {});
+
+    const netSub = Network.addNetworkStateListener((state) => {
+      applyState(state.isConnected, state.isInternetReachable);
+    });
+
+    const appSub = AppState.addEventListener('change', (state) => {
+      if (state === 'active' && userIdRef.current && isConnectedRef.current) {
+        void flushPendingProgress();
+      }
+    });
+
+    return () => {
+      active = false;
+      netSub.remove();
+      appSub.remove();
+    };
+  }, [flushPendingProgress]);
+
   const load = useCallback(async () => {
-    const data = await fetchLibrary();
+    const [data, pending, pendingDeletes] = await Promise.all([
+      fetchLibrary(),
+      loadPendingProgress(),
+      loadPendingDeletes(),
+    ]);
     setMovies(data.movies);
-    setProgress(data.progress);
+    setProgress(mergeProgressWithPending(data.progress, pending, pendingDeletes));
     setFavorites(data.favorites);
     return data.movies;
   }, []);
@@ -99,8 +302,11 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       setFavorites(new Set());
       setDriveToken(null);
       setReady(false);
+      setLoading(false);
+      setOffline(false);
       setDenied(false);
       setError('');
+      void Promise.allSettled([clearPendingProgress(), clearPendingDeletes()]);
       return;
     }
 
@@ -108,8 +314,14 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     setError('');
     setDenied(false);
     setReady(false);
+    setLoading(true);
+    setOffline(false);
 
     (async () => {
+      const [pending, pendingDeletes] = await Promise.all([
+        loadPendingProgress(),
+        loadPendingDeletes(),
+      ]);
       try {
         const data = await runStartup({
           getDriveToken: () => refreshDriveToken(false),
@@ -118,9 +330,13 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         });
         if (cancelled) return;
         setMovies(data.movies);
-        setProgress(data.progress);
+        setProgress(mergeProgressWithPending(data.progress, pending, pendingDeletes));
         setFavorites(data.favorites);
+        setOffline(false);
         setReady(true);
+        setLoading(false);
+
+        void flushPendingProgress();
 
         const intervalMin = syncIntervalRef.current;
         if (intervalMin > 0) {
@@ -131,9 +347,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         }
       } catch (e) {
         if (cancelled) return;
+        setLoading(false);
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
           setDenied(true);
         } else {
+          setProgress(pending);
+          setOffline(true);
           setError(e instanceof Error ? e.message : 'Failed to load library.');
         }
       }
@@ -142,7 +361,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [userId, retryCount, refreshDriveToken, sync]);
+  }, [userId, retryCount, refreshDriveToken, sync, flushPendingProgress]);
 
   const retry = useCallback(() => setRetryCount((n) => n + 1), []);
 
@@ -196,35 +415,59 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
-  const recordProgress = useCallback(async (row: Progress) => {
-    const prevEntry = progressRef.current[row.drive_file_id];
-    setProgress((prev) => ({ ...prev, [row.drive_file_id]: row }));
-    try {
-      await saveProgress(row);
-    } catch (e) {
-      setProgress((prev) => {
-        if (prev[row.drive_file_id] !== row) return prev;
-        const next = { ...prev };
-        if (prevEntry === undefined) delete next[row.drive_file_id];
-        else next[row.drive_file_id] = prevEntry;
-        return next;
-      });
-      throw e;
-    }
-  }, []);
+  const recordProgress = useCallback(
+    async (row: Progress) => {
+      const prevEntry = progressRef.current[row.drive_file_id];
+      setProgress((prev) => ({ ...prev, [row.drive_file_id]: row }));
+      if (offlineRef.current || !isConnectedRef.current) {
+        await queuePendingProgress(row);
+        return;
+      }
+      try {
+        await saveProgress(row);
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          setProgress((prev) => {
+            if (prev[row.drive_file_id] !== row) return prev;
+            const next = { ...prev };
+            if (prevEntry === undefined) delete next[row.drive_file_id];
+            else next[row.drive_file_id] = prevEntry;
+            return next;
+          });
+          throw e;
+        }
+        await queuePendingProgress(row);
+      }
+    },
+    [queuePendingProgress],
+  );
 
-  const clearProgress = useCallback(async (driveFileId: string) => {
-    try {
-      await deleteProgress(driveFileId);
+  const clearProgress = useCallback(
+    async (driveFileId: string) => {
       setProgress((prev) => {
         const next = { ...prev };
         delete next[driveFileId];
         return next;
       });
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Failed to clear watch history.');
-    }
-  }, []);
+
+      if (offlineRef.current || !isConnectedRef.current) {
+        await queuePendingDelete(driveFileId);
+        return;
+      }
+
+      try {
+        await deleteProgress(driveFileId);
+        await dequeuePendingProgressAndDelete(driveFileId);
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          setError(e instanceof Error ? e.message : 'Failed to clear watch history.');
+          return;
+        }
+        await queuePendingDelete(driveFileId);
+      }
+    },
+    [queuePendingDelete, dequeuePendingProgressAndDelete],
+  );
 
   const folders = useMemo(() => {
     const names = new Set<string>();
@@ -242,6 +485,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       folders,
       driveToken,
       ready,
+      loading,
+      offline,
+      isConnected,
       syncing,
       denied,
       error,
@@ -260,6 +506,9 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       folders,
       driveToken,
       ready,
+      loading,
+      offline,
+      isConnected,
       syncing,
       denied,
       error,

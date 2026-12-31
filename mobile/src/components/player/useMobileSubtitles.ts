@@ -1,17 +1,32 @@
+import * as FileSystem from 'expo-file-system/legacy';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { driveMediaUrl } from '@shared/api-core';
 import { parseSubtitleCues, resolveSubtitles, type SubtitleCue } from '@shared/playback';
 import type { Movie } from '@shared/types';
 import { useLibrary } from '@/context/LibraryContext';
+import type { DownloadedSubtitleFile } from '@/lib/downloads';
 
 interface UseMobileSubtitlesOptions {
   movie: Movie;
   autoSubtitles: boolean;
+  localSubtitles?: Record<string, DownloadedSubtitleFile>;
+  isOffline?: boolean;
 }
 
-export function useMobileSubtitles({ movie, autoSubtitles }: UseMobileSubtitlesOptions) {
+export function useMobileSubtitles({
+  movie,
+  autoSubtitles,
+  localSubtitles,
+  isOffline = false,
+}: UseMobileSubtitlesOptions) {
   const { driveToken, refreshDriveToken } = useLibrary();
-  const availableSubtitles = useMemo(() => resolveSubtitles(movie), [movie]);
+  const availableSubtitles = useMemo(() => {
+    const subs = resolveSubtitles(movie);
+    if (isOffline) {
+      return subs.filter((s) => Boolean(localSubtitles?.[s.id]?.localUri));
+    }
+    return subs;
+  }, [movie, localSubtitles, isOffline]);
   const availableSubtitlesRef = useRef(availableSubtitles);
   availableSubtitlesRef.current = availableSubtitles;
   const autoSubtitlesRef = useRef(autoSubtitles);
@@ -45,6 +60,8 @@ export function useMobileSubtitles({ movie, autoSubtitles }: UseMobileSubtitlesO
     );
   }, [availableSubtitles]);
 
+  const localSubUri = selectedSubId ? localSubtitles?.[selectedSubId]?.localUri : undefined;
+
   useEffect(() => {
     if (!selectedSubId) {
       setCues([]);
@@ -53,6 +70,19 @@ export function useMobileSubtitles({ movie, autoSubtitles }: UseMobileSubtitlesO
 
     let cancelled = false;
     setCues([]);
+
+    if (localSubUri) {
+      FileSystem.readAsStringAsync(localSubUri)
+        .then((text) => {
+          if (!cancelled) setCues(parseSubtitleCues(text));
+        })
+        .catch(() => {
+          if (!cancelled) setCues([]);
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
 
     const fetchWithAuth = async (force = false, failedToken?: string): Promise<string> => {
       const tokenObj = force
@@ -81,7 +111,7 @@ export function useMobileSubtitles({ movie, autoSubtitles }: UseMobileSubtitlesO
     return () => {
       cancelled = true;
     };
-  }, [selectedSubId, refreshDriveToken]);
+  }, [selectedSubId, localSubUri, refreshDriveToken]);
 
   const selectSubtitle = useCallback((id: string | null) => {
     setSelectedSubId(id);
