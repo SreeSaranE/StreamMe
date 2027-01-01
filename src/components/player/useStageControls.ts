@@ -327,6 +327,7 @@ export function useStageControls({
     speedMenuOpen,
     setSpeedMenuOpen,
     menuOpen,
+    closeMenus,
     skipHud,
     volHud,
     showVolHud,

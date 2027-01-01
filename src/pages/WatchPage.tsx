@@ -9,6 +9,8 @@ interface WatchPageProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   prefs: Preferences;
+  onUpdatePrefs: (patch: Partial<Preferences>) => void;
+  onNotify: (message: string) => void;
   onProgress: (p: Progress) => void;
   onClearProgress: (driveFileId: string) => void;
   onFavorite: (movie: Movie) => void;
@@ -20,6 +22,8 @@ export default function WatchPage({
   progress,
   favorites,
   prefs,
+  onUpdatePrefs,
+  onNotify,
   onProgress,
   onClearProgress,
   onFavorite,
@@ -45,9 +49,12 @@ export default function WatchPage({
     <Player
       movie={movie}
       movies={movies}
+      progress={progress}
       saved={progress[movie.drive_file_id]}
       isFavorite={favorites.has(movie.drive_file_id)}
       prefs={prefs}
+      onUpdatePrefs={onUpdatePrefs}
+      onNotify={onNotify}
       onProgress={onProgress}
       onClearProgress={onClearProgress}
       onFavorite={onFavorite}

@@ -28,6 +28,7 @@ import { Link } from './router.tsx';
 import CollectionPage from './pages/CollectionPage.tsx';
 import FolderPage from './pages/FolderPage.tsx';
 import HistoryPage from './pages/HistoryPage.tsx';
+import HistorySeriesPage from './pages/HistorySeriesPage.tsx';
 import HomePage from './pages/HomePage.tsx';
 import MyListPage from './pages/MyListPage.tsx';
 import NotFoundPage from './pages/NotFoundPage.tsx';
@@ -100,6 +101,25 @@ class RouteErrorBoundary extends Component<RouteErrorBoundaryProps, { hasError: 
   }
 }
 
+const SKELETON_ITEMS = Array.from({ length: 10 }, (_, i) => i);
+
+function SkeletonPage() {
+  return (
+    <div className="page" aria-busy="true" aria-label="Loading">
+      <div className="skel-title" />
+      <div className="grid">
+        {SKELETON_ITEMS.map((i) => (
+          <div key={i} className="skel-card">
+            <div className="skel-media" />
+            <div className="skel-line" />
+            <div className="skel-line short" />
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
 export default function App() {
   const [session, setSession] = useState<Session | null>();
   const [prefs, setPrefs] = useState<Preferences>(() => loadPreferences());
@@ -146,6 +166,7 @@ export default function App() {
         <div className="auth-card">
           <div className="auth-mark" aria-hidden="true">S</div>
           <h1>StreamMe</h1>
+          <p>Personal Google Drive media library</p>
           <button
             className="btn btn-pri auth-btn"
             type="button"
@@ -197,8 +218,10 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
   const notify = useCallback((message: string) => {
     setToastMsg(message);
     window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2000);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 3400);
   }, []);
+
+  const clearError = useCallback(() => setError(''), []);
 
   useEffect(() => () => window.clearTimeout(toastTimerRef.current), []);
 
@@ -233,6 +256,9 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
         break;
       case 'history':
         document.title = 'History — StreamMe';
+        break;
+      case 'history-series':
+        document.title = `${route.series} History — StreamMe`;
         break;
       case 'folder':
         document.title = `${route.folder} — StreamMe`;
@@ -439,6 +465,40 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     [notify],
   );
 
+  const clearProgressMany = useCallback(
+    async (driveFileIds: string[], label?: string) => {
+      const ids = [...new Set(driveFileIds)];
+      if (!ids.length) return;
+      const deletedIds: string[] = [];
+      let failedMsg = '';
+      for (let i = 0; i < ids.length; i += 200) {
+        const batch = ids.slice(i, i + 200);
+        const { error: err } = await supabase
+          .from('watch_progress')
+          .delete()
+          .in('drive_file_id', batch);
+        if (err) {
+          failedMsg = err.message;
+          break;
+        }
+        deletedIds.push(...batch);
+      }
+      if (deletedIds.length > 0) {
+        setProgress((prev) => {
+          const next = { ...prev };
+          for (const id of deletedIds) delete next[id];
+          return next;
+        });
+      }
+      if (failedMsg) {
+        setError(failedMsg);
+        return;
+      }
+      notify(label ? `Cleared ${label} from watch history` : 'Removed from watch history');
+    },
+    [notify],
+  );
+
   const folders = useMemo(() => {
     const names = new Set<string>();
     for (const m of movies) {
@@ -446,6 +506,25 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     }
     return [...names].sort((a, b) => a.localeCompare(b));
   }, [movies]);
+
+  const activeFolder = useMemo(() => {
+    if (route.name === 'folder') return route.folder;
+    if (route.name === 'collection') {
+      const key = route.collection.trim().toLowerCase();
+      return (
+        movies.find((m) => m.kind !== 'episode' && m.collection_name?.trim().toLowerCase() === key)
+          ?.folder || null
+      );
+    }
+    if (route.name === 'series') {
+      const key = route.series.trim().toLowerCase();
+      return (
+        movies.find((m) => m.kind === 'episode' && m.series_name?.trim().toLowerCase() === key)
+          ?.folder || null
+      );
+    }
+    return null;
+  }, [route, movies]);
 
   if (denied) {
     return (
@@ -463,36 +542,54 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
   }
 
   if (!ready) {
+    if (error) {
+      return (
+        <main className="auth-screen">
+          <div className="auth-card">
+            <div className="auth-mark" aria-hidden="true">S</div>
+            <p className="auth-error">{error}</p>
+            <div className="auth-actions">
+              <button className="btn btn-pri" type="button" onClick={() => setRetryCount((n) => n + 1)}>
+                Retry
+              </button>
+              <button className="btn" type="button" onClick={signOut}>
+                Sign out
+              </button>
+            </div>
+          </div>
+        </main>
+      );
+    }
+    if (route.name === 'watch') {
+      return (
+        <main className="auth-screen">
+          <div className="auth-card">
+            <div className="spinner" aria-label="Loading" />
+            <p>Loading…</p>
+          </div>
+        </main>
+      );
+    }
     return (
-      <main className="auth-screen">
-        <div className="auth-card">
-          <div className="auth-mark" aria-hidden="true">S</div>
-          {error ? (
-            <>
-              <p className="auth-error">{error}</p>
-              <div className="auth-actions">
-                <button className="btn btn-pri" type="button" onClick={() => setRetryCount((n) => n + 1)}>
-                  Retry
-                </button>
-                <button className="btn" type="button" onClick={signOut}>
-                  Sign out
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="spinner" aria-label="Loading" />
-              <p>Loading…</p>
-            </>
-          )}
-        </div>
-      </main>
+      <Layout
+        route={route}
+        folders={[]}
+        activeFolder={null}
+        syncing={true}
+        collapsed={prefs.sidebarCollapsed}
+        userEmail={userEmail}
+        isAdmin={false}
+        onSync={() => {}}
+        onToggleCollapse={() => onUpdatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed })}
+      >
+        <SkeletonPage />
+      </Layout>
     );
   }
 
   const toast = toastMsg ? (
     <div className="toast-wrap" aria-live="polite">
-      <div className="toast">{toastMsg}</div>
+      <div className="toast" role="status">{toastMsg}</div>
     </div>
   ) : null;
 
@@ -517,6 +614,8 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
               progress={progress}
               favorites={favorites}
               prefs={prefs}
+              onUpdatePrefs={onUpdatePrefs}
+              onNotify={notify}
               onProgress={(p) => setProgress((all) => ({ ...all, [p.drive_file_id]: p }))}
               onClearProgress={clearProgress}
               onFavorite={toggleFavorite}
@@ -538,6 +637,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           favorites={favorites}
           syncing={syncing}
           error={error}
+          onDismissError={clearError}
           onFavorite={toggleFavorite}
           onFavoriteGroup={toggleFavoriteGroup}
           onClearProgress={clearProgress}
@@ -552,6 +652,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           progress={progress}
           favorites={favorites}
           error={error}
+          onDismissError={clearError}
           onFavorite={toggleFavorite}
           onFavoriteGroup={toggleFavoriteGroup}
         />
@@ -564,8 +665,26 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           progress={progress}
           favorites={favorites}
           error={error}
+          onDismissError={clearError}
+          onFavorite={toggleFavorite}
+          onFavoriteGroup={toggleFavoriteGroup}
+          onClearProgress={clearProgress}
+          onClearProgressMany={clearProgressMany}
+        />
+      );
+      break;
+    case 'history-series':
+      page = (
+        <HistorySeriesPage
+          series={route.series}
+          movies={movies}
+          progress={progress}
+          favorites={favorites}
+          error={error}
+          onDismissError={clearError}
           onFavorite={toggleFavorite}
           onClearProgress={clearProgress}
+          onClearProgressMany={clearProgressMany}
         />
       );
       break;
@@ -577,6 +696,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           progress={progress}
           favorites={favorites}
           error={error}
+          onDismissError={clearError}
           onFavorite={toggleFavorite}
           onFavoriteGroup={toggleFavoriteGroup}
         />
@@ -590,6 +710,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           progress={progress}
           favorites={favorites}
           error={error}
+          onDismissError={clearError}
           onFavorite={toggleFavorite}
           onFavoriteGroup={toggleFavoriteGroup}
         />
@@ -603,6 +724,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           progress={progress}
           favorites={favorites}
           error={error}
+          onDismissError={clearError}
           onFavorite={toggleFavorite}
           onFavoriteGroup={toggleFavoriteGroup}
           onClearProgress={clearProgress}
@@ -617,6 +739,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           progress={progress}
           favorites={favorites}
           error={error}
+          onDismissError={clearError}
           onFavorite={toggleFavorite}
           onFavoriteGroup={toggleFavoriteGroup}
         />
@@ -625,16 +748,11 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     case 'settings':
       page = (
         <RouteErrorBoundary resetKey="settings">
-          <Suspense
-            fallback={
-              <div className="page">
-                <div className="spinner" aria-label="Loading" />
-              </div>
-            }
-          >
+          <Suspense fallback={<SkeletonPage />}>
             <SettingsPage
               prefs={prefs}
               error={error}
+              onDismissError={clearError}
               userEmail={userEmail}
               onUpdatePrefs={onUpdatePrefs}
               onSignOut={signOut}
@@ -646,18 +764,13 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     case 'admin':
       page = isAdmin ? (
         <RouteErrorBoundary resetKey="admin">
-          <Suspense
-            fallback={
-              <div className="page">
-                <div className="spinner" aria-label="Loading" />
-              </div>
-            }
-          >
+          <Suspense fallback={<SkeletonPage />}>
             <AdminPage
               prefs={prefs}
               movies={movies}
               syncing={syncing}
               error={error}
+              onDismissError={clearError}
               onUpdatePrefs={onUpdatePrefs}
               onSync={() => sync(true)}
               onRefreshMetadata={() => sync(true, true)}
@@ -687,6 +800,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
       <Layout
         route={route}
         folders={folders}
+        activeFolder={activeFolder}
         syncing={syncing}
         collapsed={prefs.sidebarCollapsed}
         userEmail={userEmail}

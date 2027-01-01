@@ -4,8 +4,15 @@ import {
   type OnlineSubtitleCandidate,
   type SubtitleTrack,
 } from '../../api.ts';
+import type { SubtitleSize } from '../../preferences.ts';
 import { Icon } from '../Icons.tsx';
 import type { AudioChoice } from './types.ts';
+
+const SUB_SIZES: Array<{ value: SubtitleSize; label: string }> = [
+  { value: 'small', label: 'S' },
+  { value: 'medium', label: 'M' },
+  { value: 'large', label: 'L' },
+];
 
 function formatProviderName(provider?: SubtitleTrack['provider']): string {
   if (provider === 'opensubtitles') return 'OpenSubtitles';
@@ -20,6 +27,7 @@ interface TracksMenuProps {
   selectedSubId: string | null;
   selectedAudioKey: string;
   hasNonDefaultAudio: boolean;
+  subtitleSize: SubtitleSize;
   menuOpen: boolean;
   searchLang: string;
   searchingSubtitles: boolean;
@@ -32,6 +40,7 @@ interface TracksMenuProps {
   onToggleMenu: () => void;
   onSelectAudio: (choice: AudioChoice) => void;
   onSelectSubtitle: (id: string | null) => void;
+  onSubtitleSizeChange: (size: SubtitleSize) => void;
   onSearchLangChange: (lang: string) => void;
   onSearchOnline: (lang?: string, query?: string) => void;
   onDownloadOnline: (candidate: OnlineSubtitleCandidate) => void;
@@ -46,6 +55,7 @@ export function TracksMenu({
   selectedSubId,
   selectedAudioKey,
   hasNonDefaultAudio,
+  subtitleSize,
   menuOpen,
   searchLang,
   searchingSubtitles,
@@ -58,6 +68,7 @@ export function TracksMenu({
   onToggleMenu,
   onSelectAudio,
   onSelectSubtitle,
+  onSubtitleSizeChange,
   onSearchLangChange,
   onSearchOnline,
   onDownloadOnline,
@@ -76,6 +87,7 @@ export function TracksMenu({
       <button
         className={tracksButtonActive ? 'p-btn on' : 'p-btn'}
         type="button"
+        title="Audio & subtitles (C)"
         aria-label="Audio and subtitles"
         aria-expanded={menuOpen}
         onClick={(e) => {
@@ -161,6 +173,23 @@ export function TracksMenu({
               {autoFetchingSubtitles && (
                 <div className="sub-hint">Checking online subtitles…</div>
               )}
+
+              <div className="sub-size-row">
+                <span className="tracks-head">Size</span>
+                <div className="sub-size-btns" role="group" aria-label="Subtitle size">
+                  {SUB_SIZES.map((item) => (
+                    <button
+                      key={item.value}
+                      type="button"
+                      className={subtitleSize === item.value ? 'sub-lang-btn active' : 'sub-lang-btn'}
+                      aria-pressed={subtitleSize === item.value}
+                      onClick={() => onSubtitleSizeChange(item.value)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
               <div className="sub-online">
                 <div className="tracks-head">Online subtitles</div>

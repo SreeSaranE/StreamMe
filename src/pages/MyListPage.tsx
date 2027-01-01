@@ -1,5 +1,8 @@
+import { useMemo } from 'react';
 import type { Movie, Progress } from '../api.ts';
-import { getMyListItems } from '../catalog.ts';
+import { filterAndSortBrowseItems, getMyListItems } from '../catalog.ts';
+import { BrowseControls, usePersistedBrowseState } from '../components/BrowseControls.tsx';
+import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import { BrowseGrid } from '../components/MovieCard.tsx';
 import { Link } from '../router.tsx';
 
@@ -8,6 +11,7 @@ interface MyListPageProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   error: string;
+  onDismissError: () => void;
   onFavorite: (movie: Movie) => void;
   onFavoriteGroup: (movies: Movie[], label: string) => void;
 }
@@ -17,19 +21,31 @@ export default function MyListPage({
   progress,
   favorites,
   error,
+  onDismissError,
   onFavorite,
   onFavoriteGroup,
 }: MyListPageProps) {
-  const items = getMyListItems(movies, favorites);
+  const { sort, filter, setSort, setFilter } = usePersistedBrowseState('mylist');
+  const allItems = useMemo(() => getMyListItems(movies, favorites), [movies, favorites]);
+  const items = useMemo(
+    () => filterAndSortBrowseItems(allItems, { sort, filter, progress }),
+    [allItems, sort, filter, progress],
+  );
 
   return (
     <div className="page">
-      {error && (
-        <div className="banner-error" role="alert">
-          {error}
-        </div>
-      )}
-      <h1 className="page-title">My List</h1>
+      <ErrorBanner message={error} onDismiss={onDismissError} />
+      <div className="page-head">
+        <h1 className="page-title">My List</h1>
+        {allItems.length > 0 && (
+          <BrowseControls
+            sort={sort}
+            filter={filter}
+            onSortChange={setSort}
+            onFilterChange={setFilter}
+          />
+        )}
+      </div>
       {items.length ? (
         <BrowseGrid
           items={items}
@@ -38,6 +54,14 @@ export default function MyListPage({
           onFavorite={onFavorite}
           onFavoriteGroup={onFavoriteGroup}
         />
+      ) : allItems.length > 0 ? (
+        <div className="empty-state">
+          <h2>All watched</h2>
+          <p>No unwatched videos remain in My List.</p>
+          <button className="btn" type="button" onClick={() => setFilter('all')}>
+            Show all
+          </button>
+        </div>
       ) : (
         <div className="empty-state">
           <h2>Your list is empty</h2>

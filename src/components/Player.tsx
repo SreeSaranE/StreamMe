@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { driveUrl, type Movie } from '../api.ts';
-import { formatEpisodeCode, getUpNext, isEpisode } from '../catalog.ts';
 import {
+  EXTRA_SEASON,
+  formatEpisodeCode,
+  formatSeasonLabel,
+  getUpNext,
+  isEpisode,
+  sortEpisodes,
+  sortSeasons,
+} from '../catalog.ts';
+import {
+  formatDuration,
   isInternalAudioPause,
   resumeAt,
   shouldShowUpNextPrompt,
@@ -13,7 +22,7 @@ import { PlayerControls } from './player/PlayerControls.tsx';
 import { PlayerDetails } from './player/PlayerDetails.tsx';
 import { SidecarAudio } from './player/SidecarAudio.tsx';
 import { StageOverlays } from './player/StageOverlays.tsx';
-import type { AudioChoice, PlayerProps, WebkitVideoElement } from './player/types.ts';
+import { SPEEDS, type AudioChoice, type PlayerProps, type WebkitVideoElement } from './player/types.ts';
 import { useAudioTracks } from './player/useAudioTracks.ts';
 import { usePlayerKeyboard } from './player/usePlayerKeyboard.ts';
 import { useStageControls } from './player/useStageControls.ts';
@@ -23,9 +32,12 @@ import { useWatchProgress } from './player/useWatchProgress.ts';
 export default function Player({
   movie,
   movies,
+  progress: allProgress,
   saved,
   isFavorite,
   prefs,
+  onUpdatePrefs,
+  onNotify,
   onProgress,
   onClearProgress,
   onFavorite,
@@ -47,6 +59,9 @@ export default function Player({
   const [ended, setEnded] = useState(false);
   const [upNextDismissed, setUpNextDismissed] = useState(false);
   const [nextCountdown, setNextCountdown] = useState<number | null>(null);
+  const [episodesOpen, setEpisodesOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [epDrawerSeason, setEpDrawerSeason] = useState<number>(() => movie.season ?? 1);
 
   const resetTime = useCallback(() => setCurrentTime(0), []);
 
@@ -99,6 +114,24 @@ export default function Player({
     const key = movie.collection_name.trim().toLowerCase();
     return movies.filter((m) => !isEpisode(m) && m.collection_name?.trim().toLowerCase() === key).length;
   }, [movie, movies]);
+  const seriesEpisodes = useMemo(() => {
+    if (!isEpisode(movie) || !movie.series_name?.trim()) return [];
+    const key = movie.series_name.trim().toLowerCase();
+    return sortEpisodes(
+      movies.filter((m) => isEpisode(m) && m.series_name?.trim().toLowerCase() === key),
+    );
+  }, [movie, movies]);
+  const seriesSeasons = useMemo(
+    () => sortSeasons([...new Set(seriesEpisodes.map((e) => e.season ?? 1))]),
+    [seriesEpisodes],
+  );
+  const drawerEpisodes = useMemo(
+    () =>
+      seriesSeasons.length > 1
+        ? seriesEpisodes.filter((e) => (e.season ?? 1) === epDrawerSeason)
+        : seriesEpisodes,
+    [seriesEpisodes, seriesSeasons.length, epDrawerSeason],
+  );
   const stageTitle =
     isEpisode(movie) && movie.series_name
       ? [movie.series_name, episodeCode, movie.episode_title].filter(Boolean).join(' · ')
@@ -113,7 +146,10 @@ export default function Player({
     setEnded(false);
     setUpNextDismissed(false);
     setNextCountdown(null);
-  }, [movie.drive_file_id, movie.duration_seconds, prefs.defaultSpeed]);
+    setEpisodesOpen(false);
+    setShortcutsOpen(false);
+    setEpDrawerSeason(movie.season ?? 1);
+  }, [movie.drive_file_id, movie.duration_seconds, movie.season, prefs.defaultSpeed]);
 
   useEffect(() => {
     const videoEl = videoRef.current;
@@ -170,6 +206,35 @@ export default function Player({
       audio.syncAudioTime(next, true);
     },
     [audio],
+  );
+
+  const seekPercent = useCallback(
+    (fraction: number) => {
+      const v = videoRef.current;
+      if (!v || !Number.isFinite(v.duration) || v.duration <= 0) return;
+      const clamped = Math.max(0, Math.min(1, fraction));
+      const next = clamped * v.duration;
+      v.currentTime = next;
+      audio.syncAudioTime(next, true);
+      setCurrentTime(next);
+      stage.showVolHud(`${Math.round(clamped * 100)}%`);
+      stage.scheduleHide();
+    },
+    [audio, stage],
+  );
+
+  const stepSpeed = useCallback(
+    (dir: -1 | 1) => {
+      const idx = SPEEDS.indexOf(speed);
+      const nextIdx = Math.max(0, Math.min(SPEEDS.length - 1, (idx === -1 ? 1 : idx) + dir));
+      const next = SPEEDS[nextIdx];
+      setSpeed(next);
+      if (videoRef.current) videoRef.current.playbackRate = next;
+      if (audioRef.current) audioRef.current.playbackRate = next;
+      stage.showVolHud(`${next}x`);
+      stage.scheduleHide();
+    },
+    [speed, stage],
   );
 
   const adjustVolume = useCallback(
@@ -257,6 +322,45 @@ export default function Player({
     [stage, subtitles],
   );
 
+  const handleSaveOnlineLocal = useCallback(
+    async (track: Parameters<typeof subtitles.saveOnlineLocal>[0]) => {
+      const filename = await subtitles.saveOnlineLocal(track);
+      if (filename) onNotify(`Saved ${filename}`);
+    },
+    [subtitles, onNotify],
+  );
+
+  const hasOpenOverlay = stage.menuOpen || episodesOpen || shortcutsOpen;
+  const closeAllOverlays = useCallback(() => {
+    stage.closeMenus();
+    setEpisodesOpen(false);
+    setShortcutsOpen(false);
+  }, [stage]);
+
+  const toggleEpisodesDrawer = useCallback(() => {
+    stage.closeMenus();
+    setShortcutsOpen(false);
+    setEpisodesOpen((prev) => {
+      const next = !prev;
+      if (next && seriesSeasons.length > 0 && !seriesSeasons.includes(epDrawerSeason)) {
+        setEpDrawerSeason(seriesSeasons.includes(movie.season ?? 1) ? movie.season ?? 1 : seriesSeasons[0]);
+      }
+      return next;
+    });
+  }, [stage, seriesSeasons, epDrawerSeason, movie.season]);
+
+  const toggleShortcutsOverlay = useCallback(() => {
+    stage.closeMenus();
+    setEpisodesOpen(false);
+    setShortcutsOpen((prev) => !prev);
+  }, [stage]);
+
+  useEffect(() => {
+    if (episodesOpen || shortcutsOpen) {
+      stage.cancelHide();
+    }
+  }, [episodesOpen, shortcutsOpen, stage]);
+
   const handleClose = useCallback(() => {
     progress.save();
     onClose();
@@ -289,32 +393,33 @@ export default function Player({
   usePlayerKeyboard({
     skipSeconds: prefs.skipSeconds,
     hasNext: Boolean(nextItem),
+    hasOpenOverlay,
+    onCloseOverlay: closeAllOverlays,
     onClose: handleClose,
     onTogglePlay: togglePlay,
     onSeekBy: seekBy,
+    onSeekPercent: seekPercent,
+    onStepSpeed: stepSpeed,
     onAdjustVolume: adjustVolume,
     onSelectNext: handleSelectNextShortcut,
     onToggleMute: toggleMute,
     onToggleCc: subtitles.toggleCc,
     onToggleFullscreen: stage.toggleFullscreen,
+    onToggleHelp: toggleShortcutsOverlay,
   });
 
   const stageClass = [
     'video-stage',
     stage.touchMode ? 'is-touch' : '',
-    !stage.controlsVisible && playing && !stage.menuOpen && !stage.isScrubbing ? 'controls-hidden' : '',
+    !stage.controlsVisible && playing && !hasOpenOverlay && !stage.isScrubbing ? 'controls-hidden' : '',
   ]
     .filter(Boolean)
     .join(' ');
   const showCenterPlayPause =
-    !audio.buffering && !stage.menuOpen && (!playing || (stage.touchMode && stage.controlsVisible));
-  const showUpNextOverlay = shouldShowUpNextPrompt(
-    currentTime,
-    duration,
-    Boolean(nextItem),
-    upNextDismissed,
-    ended,
-  );
+    !audio.buffering && !hasOpenOverlay && (!playing || (stage.touchMode && stage.controlsVisible));
+  const showUpNextOverlay =
+    !hasOpenOverlay &&
+    shouldShowUpNextPrompt(currentTime, duration, Boolean(nextItem), upNextDismissed, ended);
 
   return (
     <div className="player-wrap">
@@ -330,11 +435,42 @@ export default function Player({
             className="p-btn"
             type="button"
             onClick={handleClose}
+            title="Back (Esc)"
             aria-label="Back to library"
           >
             <Icon name="back" size={18} />
           </button>
           <span className="stage-title">{stageTitle}</span>
+          <div className="stage-top-actions">
+            {seriesEpisodes.length > 1 && (
+              <button
+                className={episodesOpen ? 'p-btn on stage-ep-btn' : 'p-btn stage-ep-btn'}
+                type="button"
+                aria-expanded={episodesOpen}
+                aria-label="Episodes"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  toggleEpisodesDrawer();
+                }}
+              >
+                <Icon name="list" size={16} />
+                <span>Episodes</span>
+              </button>
+            )}
+            <button
+              className={shortcutsOpen ? 'p-btn on desktop-only' : 'p-btn desktop-only'}
+              type="button"
+              title="Keyboard shortcuts (?)"
+              aria-label="Keyboard shortcuts"
+              aria-expanded={shortcutsOpen}
+              onClick={(e) => {
+                e.stopPropagation();
+                toggleShortcutsOverlay();
+              }}
+            >
+              <Icon name="help" size={16} />
+            </button>
+          </div>
         </div>
 
         <video
@@ -345,8 +481,19 @@ export default function Player({
           autoPlay
           playsInline
           preload="metadata"
-          onClick={(e) => stage.handleVideoClick(e, { togglePlay, seekBy })}
-          onDoubleClick={stage.handleVideoDoubleClick}
+          onClick={(e) => {
+            if (episodesOpen || shortcutsOpen) {
+              setEpisodesOpen(false);
+              setShortcutsOpen(false);
+              stage.scheduleHide();
+              return;
+            }
+            stage.handleVideoClick(e, { togglePlay, seekBy });
+          }}
+          onDoubleClick={(e) => {
+            if (episodesOpen || shortcutsOpen) return;
+            stage.handleVideoDoubleClick(e);
+          }}
           onLoadedMetadata={(e) => {
             const v = e.currentTarget as WebkitVideoElement;
             v.playbackRate = speed;
@@ -516,6 +663,120 @@ export default function Player({
           }}
         />
 
+        {episodesOpen && seriesEpisodes.length > 1 && (
+          <aside
+            className="ep-drawer"
+            aria-label="Episodes"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div className="ep-drawer-head">
+              <strong>{movie.series_name || 'Episodes'}</strong>
+              <button
+                type="button"
+                className="p-btn"
+                aria-label="Close episodes"
+                onClick={() => setEpisodesOpen(false)}
+              >
+                <Icon name="x" size={16} />
+              </button>
+            </div>
+            {seriesSeasons.length > 1 && (
+              <div className="ep-drawer-seasons" role="tablist" aria-label="Seasons">
+                {seriesSeasons.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    role="tab"
+                    aria-selected={epDrawerSeason === s}
+                    className={epDrawerSeason === s ? 'active' : ''}
+                    onClick={() => setEpDrawerSeason(s)}
+                  >
+                    {s === EXTRA_SEASON ? 'Extra' : formatSeasonLabel(s)}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="ep-drawer-list">
+              {drawerEpisodes.map((ep) => {
+                const isCurrent = ep.drive_file_id === movie.drive_file_id;
+                const p = allProgress[ep.drive_file_id];
+                const pct =
+                  p && p.duration_seconds > 0
+                    ? Math.min(100, Math.round((p.position_seconds / p.duration_seconds) * 100))
+                    : 0;
+                const code = formatEpisodeCode(ep.season, ep.episode);
+                const status = p?.completed ? 'Watched' : p ? `${pct}%` : '';
+                const meta = [formatDuration(ep.duration_seconds), status].filter(Boolean).join(' · ');
+                return (
+                  <button
+                    key={ep.drive_file_id}
+                    type="button"
+                    className={isCurrent ? 'ep-drawer-row active' : 'ep-drawer-row'}
+                    onClick={() => {
+                      setEpisodesOpen(false);
+                      if (!isCurrent) handleSelectNext(ep);
+                    }}
+                  >
+                    <span className="ep-drawer-code">{code || '—'}</span>
+                    <div className="ep-drawer-body">
+                      <div className="ep-drawer-title">{ep.episode_title || ep.title}</div>
+                      {meta && <div className="ep-drawer-meta">{meta}</div>}
+                      {p && (
+                        <div className="ep-drawer-prog">
+                          <span style={{ width: `${p.completed ? 100 : pct}%` }} />
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </aside>
+        )}
+
+        {shortcutsOpen && (
+          <div
+            className="shortcuts-backdrop"
+            onClick={() => setShortcutsOpen(false)}
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <div
+              className="shortcuts-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Keyboard shortcuts"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="ep-drawer-head">
+                <strong>Keyboard shortcuts</strong>
+                <button
+                  type="button"
+                  className="p-btn"
+                  aria-label="Close shortcuts"
+                  onClick={() => setShortcutsOpen(false)}
+                >
+                  <Icon name="x" size={16} />
+                </button>
+              </div>
+              <div className="shortcuts-grid">
+                <div><kbd>Space</kbd> / <kbd>K</kbd><span>Play / Pause</span></div>
+                <div><kbd>←</kbd> / <kbd>J</kbd><span>Back {prefs.skipSeconds}s</span></div>
+                <div><kbd>→</kbd> / <kbd>L</kbd><span>Forward {prefs.skipSeconds}s</span></div>
+                <div><kbd>0</kbd>–<kbd>9</kbd><span>Jump 0%–90%</span></div>
+                <div><kbd>↑</kbd> / <kbd>↓</kbd><span>Volume ±5%</span></div>
+                <div><kbd>&lt;</kbd> / <kbd>&gt;</kbd><span>Playback speed</span></div>
+                <div><kbd>M</kbd><span>Mute / Unmute</span></div>
+                <div><kbd>C</kbd><span>Toggle subtitles</span></div>
+                <div><kbd>F</kbd><span>Fullscreen</span></div>
+                <div><kbd>Shift+N</kbd><span>Next episode / movie</span></div>
+                <div><kbd>?</kbd><span>Toggle shortcuts</span></div>
+                <div><kbd>Esc</kbd><span>Close menu / Back</span></div>
+              </div>
+            </div>
+          </div>
+        )}
+
         <PlayerControls
           movieId={movie.drive_file_id}
           playing={playing}
@@ -535,6 +796,7 @@ export default function Player({
           selectedSubId={subtitles.selectedSubId}
           selectedAudioKey={audio.selectedAudioKey}
           hasNonDefaultAudio={audio.hasNonDefaultAudio}
+          subtitleSize={prefs.subtitleSize}
           tracksMenuOpen={stage.tracksMenuOpen}
           speedMenuOpen={stage.speedMenuOpen}
           searchLang={subtitles.searchLang}
@@ -558,17 +820,22 @@ export default function Player({
           onVolumeChange={handleVolumeChange}
           onToggleTracksMenu={() => {
             stage.setSpeedMenuOpen(false);
+            setEpisodesOpen(false);
+            setShortcutsOpen(false);
             stage.setTracksMenuOpen((o) => !o);
           }}
           onSelectAudio={handleSelectAudio}
           onSelectSubtitle={handleSelectSubtitle}
+          onSubtitleSizeChange={(subtitleSize) => onUpdatePrefs({ subtitleSize })}
           onSearchLangChange={subtitles.setSearchLang}
           onSearchOnline={(lang, query) => void subtitles.searchOnline(lang, query)}
           onDownloadOnline={(candidate) => void handleDownloadOnlineSubtitle(candidate)}
-          onSaveOnlineLocal={(track) => void subtitles.saveOnlineLocal(track)}
+          onSaveOnlineLocal={(track) => void handleSaveOnlineLocal(track)}
           onDeleteOnline={(track) => void subtitles.deleteOnline(track)}
           onToggleSpeedMenu={() => {
             stage.setTracksMenuOpen(false);
+            setEpisodesOpen(false);
+            setShortcutsOpen(false);
             stage.setSpeedMenuOpen((o) => !o);
           }}
           onSpeedChange={handleSpeedChange}

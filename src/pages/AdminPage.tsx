@@ -13,7 +13,8 @@ import {
   type OnlineSubtitleCandidate,
   type SubtitleTrack,
 } from '../api.ts';
-import { buildSubtitleAudit, getLibraryStats } from '../catalog.ts';
+import { buildSubtitleAudit, findRedundantCachedSubtitles, getLibraryStats } from '../catalog.ts';
+import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import { Icon } from '../components/Icons.tsx';
 import type { Preferences, SyncIntervalMinutes } from '../preferences.ts';
 
@@ -22,6 +23,7 @@ interface AdminPageProps {
   movies: Movie[];
   syncing: boolean;
   error: string;
+  onDismissError: () => void;
   onUpdatePrefs: (patch: Partial<Preferences>) => void;
   onSync: () => void;
   onRefreshMetadata: () => void;
@@ -97,6 +99,7 @@ export default function AdminPage({
   movies,
   syncing,
   error,
+  onDismissError,
   onUpdatePrefs,
   onSync,
   onRefreshMetadata,
@@ -105,6 +108,8 @@ export default function AdminPage({
   const mountedRef = useRef(true);
   const abortBatchRef = useRef(false);
   const searchReqIdRef = useRef(0);
+  const confirmDeleteTimerRef = useRef<number | undefined>(undefined);
+  const confirmCleanupTimerRef = useRef<number | undefined>(undefined);
 
   const [cachedByMovie, setCachedByMovie] = useState<Record<string, SubtitleTrack[]>>({});
   const [loadingSubs, setLoadingSubs] = useState(true);
@@ -112,6 +117,7 @@ export default function AdminPage({
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('missing');
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
+  const [seriesFilter, setSeriesFilter] = useState('');
   const [query, setQuery] = useState('');
   const [batchLang, setBatchLang] = useState('en');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -124,12 +130,18 @@ export default function AdminPage({
   const [inlineSearch, setInlineSearch] = useState<InlineSearchState | null>(null);
   const [savingSubId, setSavingSubId] = useState<string | null>(null);
   const [deletingSubId, setDeletingSubId] = useState<string | null>(null);
+  const [confirmDeleteSubId, setConfirmDeleteSubId] = useState<string | null>(null);
+  const [confirmCleanup, setConfirmCleanup] = useState(false);
+  const [cleaningRedundant, setCleaningRedundant] = useState(false);
+  const busy = batchRunning || cleaningRedundant;
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
       abortBatchRef.current = true;
+      window.clearTimeout(confirmDeleteTimerRef.current);
+      window.clearTimeout(confirmCleanupTimerRef.current);
     };
   }, []);
 
@@ -167,14 +179,48 @@ export default function AdminPage({
     [auditItems],
   );
   const withSubCount = auditItems.length - missingCount;
+  const redundantCached = useMemo(
+    () => findRedundantCachedSubtitles(auditItems),
+    [auditItems],
+  );
+  const seriesNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const item of auditItems) {
+      if (item.kind !== 'episode') continue;
+      const name = item.movie.series_name?.trim();
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (!map.has(key)) map.set(key, name);
+    }
+    return [...map.values()].sort((a, b) => a.localeCompare(b));
+  }, [auditItems]);
+
+  useEffect(() => {
+    if (redundantCached.length === 0 && confirmCleanup) {
+      setConfirmCleanup(false);
+    }
+  }, [redundantCached.length, confirmCleanup]);
+
+  useEffect(() => {
+    if (!seriesFilter) return;
+    const stillExists = seriesNames.some(
+      (name) => name.toLowerCase() === seriesFilter.toLowerCase(),
+    );
+    if (!stillExists) setSeriesFilter('');
+  }, [seriesNames, seriesFilter]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
+    const sFilter = seriesFilter.trim().toLowerCase();
     return auditItems.filter((item) => {
       if (statusFilter === 'missing' && item.hasSubtitles) return false;
       if (statusFilter === 'cached' && item.onlineSubtitles.length === 0) return false;
       if (statusFilter === 'has' && !item.hasSubtitles) return false;
       if (typeFilter !== 'all' && item.kind !== typeFilter) return false;
+      if (sFilter) {
+        if (item.kind !== 'episode') return false;
+        if ((item.movie.series_name ?? '').trim().toLowerCase() !== sFilter) return false;
+      }
       if (q) {
         const hay = [
           item.displayTitle,
@@ -190,7 +236,7 @@ export default function AdminPage({
       }
       return true;
     });
-  }, [auditItems, statusFilter, typeFilter, query]);
+  }, [auditItems, statusFilter, typeFilter, seriesFilter, query]);
 
   const visibleMissingIds = useMemo(
     () => filteredItems.filter((item) => !item.hasSubtitles).map((item) => item.movie.drive_file_id),
@@ -199,7 +245,7 @@ export default function AdminPage({
 
   const toggleSelect = useCallback(
     (id: string) => {
-      if (batchRunning) return;
+      if (busy) return;
       setSelectedIds((prev) => {
         const next = new Set(prev);
         if (next.has(id)) next.delete(id);
@@ -207,26 +253,26 @@ export default function AdminPage({
         return next;
       });
     },
-    [batchRunning],
+    [busy],
   );
 
   const selectAllVisible = useCallback(() => {
-    if (batchRunning || !visibleMissingIds.length) return;
+    if (busy || !visibleMissingIds.length) return;
     setSelectedIds((prev) => {
       const next = new Set(prev);
       for (const id of visibleMissingIds) next.add(id);
       return next;
     });
-  }, [batchRunning, visibleMissingIds]);
+  }, [busy, visibleMissingIds]);
 
   const clearSelection = useCallback(() => {
-    if (batchRunning) return;
+    if (busy) return;
     setSelectedIds(new Set());
-  }, [batchRunning]);
+  }, [busy]);
 
   const runBatchDownload = useCallback(async () => {
     const ids = [...selectedIds];
-    if (!ids.length || batchRunning) return;
+    if (!ids.length || busy) return;
 
     abortBatchRef.current = false;
     setBatchRunning(true);
@@ -343,7 +389,7 @@ export default function AdminPage({
         onNotify('No matching subtitles found');
       }
     }
-  }, [selectedIds, batchRunning, batchLang, onNotify]);
+  }, [selectedIds, busy, batchLang, onNotify]);
 
   const stopBatchDownload = useCallback(() => {
     abortBatchRef.current = true;
@@ -396,7 +442,7 @@ export default function AdminPage({
 
   const toggleInlineSearch = useCallback(
     (driveFileId: string) => {
-      if (batchRunning) return;
+      if (busy) return;
       if (inlineSearch?.driveFileId === driveFileId) {
         searchReqIdRef.current += 1;
         setInlineSearch(null);
@@ -404,7 +450,7 @@ export default function AdminPage({
       }
       void executeInlineSearch(driveFileId, batchLang, '');
     },
-    [batchRunning, inlineSearch?.driveFileId, batchLang, executeInlineSearch],
+    [busy, inlineSearch?.driveFileId, batchLang, executeInlineSearch],
   );
 
   const handleCandidateDownload = useCallback(
@@ -473,10 +519,20 @@ export default function AdminPage({
     [onNotify],
   );
 
+  const requestDeleteCached = useCallback((subId: string) => {
+    setConfirmDeleteSubId(subId);
+    window.clearTimeout(confirmDeleteTimerRef.current);
+    confirmDeleteTimerRef.current = window.setTimeout(() => {
+      if (mountedRef.current) setConfirmDeleteSubId((prev) => (prev === subId ? null : prev));
+    }, 4000);
+  }, []);
+
   const handleDeleteCached = useCallback(
     async (driveFileId: string, track: SubtitleTrack) => {
       const cacheId = track.cacheId ?? extractCachedSubtitleId(track.id);
       if (!cacheId) return;
+      window.clearTimeout(confirmDeleteTimerRef.current);
+      setConfirmDeleteSubId(null);
       setDeletingSubId(track.id);
       setSubsError('');
       try {
@@ -503,16 +559,62 @@ export default function AdminPage({
     [onNotify],
   );
 
+  const handleCleanupRedundant = useCallback(async () => {
+    if (!redundantCached.length || cleaningRedundant || batchRunning) return;
+    if (!confirmCleanup) {
+      setConfirmCleanup(true);
+      window.clearTimeout(confirmCleanupTimerRef.current);
+      confirmCleanupTimerRef.current = window.setTimeout(() => {
+        if (mountedRef.current) setConfirmCleanup(false);
+      }, 5000);
+      return;
+    }
+
+    window.clearTimeout(confirmCleanupTimerRef.current);
+    setConfirmCleanup(false);
+    setCleaningRedundant(true);
+    setSubsError('');
+    let removed = 0;
+
+    for (const { driveFileId, track } of redundantCached) {
+      if (!mountedRef.current) break;
+      const cacheId = track.cacheId ?? extractCachedSubtitleId(track.id);
+      if (!cacheId) continue;
+      try {
+        await deleteCachedSubtitle(cacheId);
+        if (!mountedRef.current) break;
+        removed += 1;
+        setCachedByMovie((prev) => {
+          const rest = (prev[driveFileId] ?? []).filter((t) => t.id !== track.id);
+          if (rest.length === 0) {
+            const next = { ...prev };
+            delete next[driveFileId];
+            return next;
+          }
+          return { ...prev, [driveFileId]: rest };
+        });
+      } catch (e) {
+        if (mountedRef.current) {
+          setSubsError(e instanceof Error ? e.message : 'Failed to remove redundant subtitle.');
+        }
+        break;
+      }
+    }
+
+    if (mountedRef.current) {
+      setCleaningRedundant(false);
+      if (removed > 0) {
+        onNotify(`Removed ${removed} redundant cached subtitle${removed === 1 ? '' : 's'}`);
+      }
+    }
+  }, [redundantCached, cleaningRedundant, batchRunning, confirmCleanup, onNotify]);
+
   const countLabel = `${stats.totalVideos} video${stats.totalVideos === 1 ? '' : 's'}`;
 
   return (
     <div className="admin-page">
       <h1 className="page-title">Administration</h1>
-      {error && (
-        <div className="banner-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorBanner message={error} onDismiss={onDismissError} />
 
       <section className="sec">
         <h2 className="sec-title">Media</h2>
@@ -583,7 +685,7 @@ export default function AdminPage({
             className="btn"
             type="button"
             onClick={() => void loadCachedSubs()}
-            disabled={loadingSubs || batchRunning}
+            disabled={loadingSubs || busy}
           >
             <Icon name="refresh" size={14} className={loadingSubs ? 'spin' : ''} />
             <span>{loadingSubs ? 'Loading…' : 'Reload'}</span>
@@ -605,16 +707,8 @@ export default function AdminPage({
           </div>
         </div>
 
-        {subsError && (
-          <div className="banner-error" role="alert">
-            {subsError}
-          </div>
-        )}
-        {batchBanner && (
-          <div className="banner-error" role="alert">
-            {batchBanner}
-          </div>
-        )}
+        <ErrorBanner message={subsError} onDismiss={() => setSubsError('')} />
+        <ErrorBanner message={batchBanner} onDismiss={() => setBatchBanner('')} />
 
         <div className="admin-sub-toolbar">
           <div className="admin-sub-filters">
@@ -652,12 +746,31 @@ export default function AdminPage({
                   type="button"
                   className={typeFilter === value ? 'active' : ''}
                   aria-pressed={typeFilter === value}
-                  onClick={() => setTypeFilter(value)}
+                  onClick={() => {
+                    setTypeFilter(value);
+                    if (value === 'movie') setSeriesFilter('');
+                  }}
                 >
                   {label}
                 </button>
               ))}
             </div>
+
+            {seriesNames.length > 0 && typeFilter !== 'movie' && (
+              <select
+                className="s-select"
+                aria-label="Filter by series"
+                value={seriesFilter}
+                onChange={(e) => setSeriesFilter(e.target.value)}
+              >
+                <option value="">All series</option>
+                {seriesNames.map((name) => (
+                  <option key={name} value={name}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            )}
 
             <input
               type="search"
@@ -674,7 +787,7 @@ export default function AdminPage({
               className="s-select"
               aria-label="Batch subtitle language"
               value={batchLang}
-              disabled={batchRunning}
+              disabled={busy}
               onChange={(e) => setBatchLang(e.target.value)}
             >
               {SUBTITLE_SEARCH_LANGUAGES.map((lang) => (
@@ -688,7 +801,7 @@ export default function AdminPage({
               className="btn"
               type="button"
               onClick={selectAllVisible}
-              disabled={batchRunning || visibleMissingIds.length === 0}
+              disabled={busy || visibleMissingIds.length === 0}
             >
               Select all visible
             </button>
@@ -696,7 +809,7 @@ export default function AdminPage({
               className="btn"
               type="button"
               onClick={clearSelection}
-              disabled={batchRunning || selectedIds.size === 0}
+              disabled={busy || selectedIds.size === 0}
             >
               Clear
             </button>
@@ -710,9 +823,24 @@ export default function AdminPage({
                 className="btn btn-pri"
                 type="button"
                 onClick={() => void runBatchDownload()}
-                disabled={selectedIds.size === 0}
+                disabled={busy || selectedIds.size === 0}
               >
                 Download selected ({selectedIds.size})
+              </button>
+            )}
+
+            {redundantCached.length > 0 && (
+              <button
+                className={confirmCleanup ? 'btn btn-danger' : 'btn'}
+                type="button"
+                disabled={busy}
+                onClick={() => void handleCleanupRedundant()}
+              >
+                {cleaningRedundant
+                  ? 'Cleaning…'
+                  : confirmCleanup
+                    ? `Confirm remove (${redundantCached.length})`
+                    : `Clean up redundant cache (${redundantCached.length})`}
               </button>
             )}
           </div>
@@ -745,7 +873,7 @@ export default function AdminPage({
                         type="checkbox"
                         className="admin-check"
                         checked={isSelected}
-                        disabled={batchRunning}
+                        disabled={busy}
                         aria-label={`Select ${item.displayTitle}`}
                         onChange={() => toggleSelect(id)}
                       />
@@ -777,16 +905,28 @@ export default function AdminPage({
                                 >
                                   <Icon name="download" size={12} />
                                 </button>
-                                <button
-                                  type="button"
-                                  className="admin-chip-btn danger"
-                                  title="Remove from Supabase cache"
-                                  aria-label={`Remove ${sub.label} from cache`}
-                                  disabled={batchRunning || deletingSubId === sub.id}
-                                  onClick={() => void handleDeleteCached(id, sub)}
-                                >
-                                  <Icon name="x" size={12} />
-                                </button>
+                                {confirmDeleteSubId === sub.id ? (
+                                  <button
+                                    type="button"
+                                    className="admin-chip-confirm"
+                                    aria-label={`Confirm remove ${sub.label} from cache`}
+                                    disabled={busy || deletingSubId === sub.id}
+                                    onClick={() => void handleDeleteCached(id, sub)}
+                                  >
+                                    Remove?
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="admin-chip-btn danger"
+                                    title="Remove from Supabase cache"
+                                    aria-label={`Remove ${sub.label} from cache`}
+                                    disabled={busy || deletingSubId === sub.id}
+                                    onClick={() => requestDeleteCached(sub.id)}
+                                  >
+                                    <Icon name="x" size={12} />
+                                  </button>
+                                )}
                               </span>
                             ) : (
                               <span key={sub.id} className="admin-badge ok">
@@ -817,7 +957,7 @@ export default function AdminPage({
                     <button
                       className="btn admin-search-toggle"
                       type="button"
-                      disabled={batchRunning}
+                      disabled={busy}
                       onClick={() => toggleInlineSearch(id)}
                     >
                       {isSearchOpen ? 'Close' : 'Search'}

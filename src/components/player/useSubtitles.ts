@@ -303,14 +303,16 @@ export function useSubtitles({ movie, autoSubtitles, videoRef }: UseSubtitlesOpt
   );
 
   const saveOnlineLocal = useCallback(
-    async (track: SubtitleTrack): Promise<void> => {
+    async (track: SubtitleTrack): Promise<string | null> => {
       const movieId = movie.drive_file_id;
       setOnlineError('');
       try {
-        await saveCachedSubtitleLocally(movie, track, onlineContentRef.current.get(track.id));
+        return await saveCachedSubtitleLocally(movie, track, onlineContentRef.current.get(track.id));
       } catch (e) {
-        if (activeMovieIdRef.current !== movieId) return;
-        setOnlineError(e instanceof Error ? e.message : 'Could not download subtitle.');
+        if (activeMovieIdRef.current === movieId) {
+          setOnlineError(e instanceof Error ? e.message : 'Could not download subtitle.');
+        }
+        return null;
       }
     },
     [movie],

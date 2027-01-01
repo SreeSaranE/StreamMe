@@ -11,9 +11,10 @@ import {
   sortEpisodes,
   sortSeasons,
 } from '../catalog.ts';
+import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import { Icon } from '../components/Icons.tsx';
 import { formatDuration } from '../playback.ts';
-import { goBack, Link, routePath } from '../router.tsx';
+import { Link, routePath } from '../router.tsx';
 
 interface SeriesPageProps {
   series: string;
@@ -21,6 +22,7 @@ interface SeriesPageProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   error: string;
+  onDismissError: () => void;
   onFavorite: (movie: Movie) => void;
   onFavoriteGroup: (movies: Movie[], label: string) => void;
   onClearProgress: (driveFileId: string) => void;
@@ -32,6 +34,7 @@ export default function SeriesPage({
   progress,
   favorites,
   error,
+  onDismissError,
   onFavorite,
   onFavoriteGroup,
   onClearProgress,
@@ -72,15 +75,12 @@ export default function SeriesPage({
   if (!episodes.length) {
     return (
       <div className="page">
-        {error && (
-          <div className="banner-error" role="alert">
-            {error}
-          </div>
-        )}
-        <button className="back-btn" type="button" onClick={() => goBack('/')}>
-          <Icon name="back" size={16} />
-          <span>Back</span>
-        </button>
+        <ErrorBanner message={error} onDismiss={onDismissError} />
+        <nav className="breadcrumb" aria-label="Breadcrumb">
+          <Link to="/">Home</Link>
+          <Icon name="chevronRight" size={14} />
+          <span aria-current="page">{series}</span>
+        </nav>
         <h1 className="page-title">{series}</h1>
         <div className="empty-state">
           <h2>Series not found</h2>
@@ -94,9 +94,7 @@ export default function SeriesPage({
   }
 
   const title = episodes[0].series_name?.trim() || series;
-  const fallbackPath = episodes[0]?.folder
-    ? routePath({ name: 'folder', folder: episodes[0].folder })
-    : '/';
+  const parentFolder = episodes[0]?.folder || '';
   const posterMovie = episodes.find((e) => posterSrc(e)) ?? episodes[0];
   const poster = posterSrc(posterMovie);
   const overview = episodes.find((e) => e.series_overview?.trim())?.series_overview ?? null;
@@ -125,16 +123,17 @@ export default function SeriesPage({
 
   return (
     <div className="page">
-      {error && (
-        <div className="banner-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorBanner message={error} onDismiss={onDismissError} />
 
-      <button className="back-btn" type="button" onClick={() => goBack(fallbackPath)}>
-        <Icon name="back" size={16} />
-        <span>Back</span>
-      </button>
+      <nav className="breadcrumb" aria-label="Breadcrumb">
+        {parentFolder ? (
+          <Link to={routePath({ name: 'folder', folder: parentFolder })}>{parentFolder}</Link>
+        ) : (
+          <Link to="/">Home</Link>
+        )}
+        <Icon name="chevronRight" size={14} />
+        <span aria-current="page">{title}</span>
+      </nav>
 
       <div className="series-head">
         <div className="series-poster">

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Movie, OnlineSubtitleCandidate, SubtitleTrack } from '../../api.ts';
 import { computeScrubPosition, formatTime } from '../../playback.ts';
-import type { PlaybackSpeed } from '../../preferences.ts';
+import type { PlaybackSpeed, SubtitleSize } from '../../preferences.ts';
 import { Icon } from '../Icons.tsx';
 import { TracksMenu } from './TracksMenu.tsx';
 import { SPEEDS, type AudioChoice } from './types.ts';
@@ -25,6 +25,7 @@ interface PlayerControlsProps {
   selectedSubId: string | null;
   selectedAudioKey: string;
   hasNonDefaultAudio: boolean;
+  subtitleSize: SubtitleSize;
   tracksMenuOpen: boolean;
   speedMenuOpen: boolean;
   searchLang: string;
@@ -46,6 +47,7 @@ interface PlayerControlsProps {
   onToggleTracksMenu: () => void;
   onSelectAudio: (choice: AudioChoice) => void;
   onSelectSubtitle: (id: string | null) => void;
+  onSubtitleSizeChange: (size: SubtitleSize) => void;
   onSearchLangChange: (lang: string) => void;
   onSearchOnline: (lang?: string, query?: string) => void;
   onDownloadOnline: (candidate: OnlineSubtitleCandidate) => void;
@@ -75,6 +77,7 @@ export function PlayerControls({
   selectedSubId,
   selectedAudioKey,
   hasNonDefaultAudio,
+  subtitleSize,
   tracksMenuOpen,
   speedMenuOpen,
   searchLang,
@@ -96,6 +99,7 @@ export function PlayerControls({
   onToggleTracksMenu,
   onSelectAudio,
   onSelectSubtitle,
+  onSubtitleSizeChange,
   onSearchLangChange,
   onSearchOnline,
   onDownloadOnline,
@@ -107,18 +111,21 @@ export function PlayerControls({
 }: PlayerControlsProps) {
   const scrubberRef = useRef<HTMLDivElement>(null);
   const [scrubTip, setScrubTip] = useState<{ pct: number; time: number } | null>(null);
+  const [showRemaining, setShowRemaining] = useState(false);
 
   useEffect(() => {
     if (!isScrubbing) setScrubTip(null);
   }, [isScrubbing, movieId]);
 
+  const remaining = Math.max(0, duration - currentTime);
+  const primaryTime = showRemaining ? `-${formatTime(remaining)}` : formatTime(currentTime);
   const playedPct = duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
   const bufferedPct = duration > 0 ? Math.min(100, (bufferedEnd / duration) * 100) : 0;
 
   return (
     <div className="stage-controls" onPointerDown={onInteract}>
       <div className="scrub-meta">
-        <span>{formatTime(currentTime)}</span>
+        <span>{primaryTime}</span>
         <span>{formatTime(duration)}</span>
       </div>
       <div
@@ -181,6 +188,7 @@ export function PlayerControls({
             className="p-btn"
             type="button"
             onClick={onTogglePlay}
+            title={playing ? 'Pause (Space)' : 'Play (Space)'}
             aria-label={playing ? 'Pause' : 'Play'}
           >
             <Icon name={playing ? 'pause' : 'play'} size={17} />
@@ -189,6 +197,7 @@ export function PlayerControls({
             className="p-btn"
             type="button"
             onClick={() => onSeekBy(-skipSeconds)}
+            title={`Back ${skipSeconds}s (← / J)`}
             aria-label={`Back ${skipSeconds} seconds`}
           >
             <Icon name="rewind" size={16} />
@@ -197,6 +206,7 @@ export function PlayerControls({
             className="p-btn"
             type="button"
             onClick={() => onSeekBy(skipSeconds)}
+            title={`Forward ${skipSeconds}s (→ / L)`}
             aria-label={`Forward ${skipSeconds} seconds`}
           >
             <Icon name="forward" size={16} />
@@ -217,6 +227,7 @@ export function PlayerControls({
               className="p-btn"
               type="button"
               onClick={onToggleMute}
+              title={muted || volume === 0 ? 'Unmute (M)' : 'Mute (M)'}
               aria-label={muted || volume === 0 ? 'Unmute' : 'Mute'}
             >
               <Icon name={muted || volume === 0 ? 'mute' : 'volume'} size={16} />
@@ -232,9 +243,14 @@ export function PlayerControls({
               onChange={(e) => onVolumeChange(Number(e.target.value))}
             />
           </div>
-          <span className="time-display">
-            {formatTime(currentTime)} / {formatTime(duration)}
-          </span>
+          <button
+            type="button"
+            className="time-display"
+            title="Toggle remaining time"
+            onClick={() => setShowRemaining((prev) => !prev)}
+          >
+            {primaryTime} / {formatTime(duration)}
+          </button>
         </div>
 
         <div className="ctrl-grp">
@@ -245,6 +261,7 @@ export function PlayerControls({
             selectedSubId={selectedSubId}
             selectedAudioKey={selectedAudioKey}
             hasNonDefaultAudio={hasNonDefaultAudio}
+            subtitleSize={subtitleSize}
             menuOpen={tracksMenuOpen}
             searchLang={searchLang}
             searchingSubtitles={searchingSubtitles}
@@ -257,6 +274,7 @@ export function PlayerControls({
             onToggleMenu={onToggleTracksMenu}
             onSelectAudio={onSelectAudio}
             onSelectSubtitle={onSelectSubtitle}
+            onSubtitleSizeChange={onSubtitleSizeChange}
             onSearchLangChange={onSearchLangChange}
             onSearchOnline={onSearchOnline}
             onDownloadOnline={onDownloadOnline}
@@ -267,6 +285,7 @@ export function PlayerControls({
             <button
               className="p-btn speed-btn"
               type="button"
+              title="Playback speed (< / >)"
               aria-label="Playback speed"
               aria-expanded={speedMenuOpen}
               onClick={(e) => {
@@ -296,6 +315,7 @@ export function PlayerControls({
             className="p-btn"
             type="button"
             onClick={onToggleFullscreen}
+            title={isFullscreen ? 'Exit fullscreen (F)' : 'Fullscreen (F)'}
             aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
           >
             <Icon name={isFullscreen ? 'minimize' : 'expand'} size={16} />

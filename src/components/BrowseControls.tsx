@@ -1,4 +1,73 @@
+import { useCallback, useEffect, useState } from 'react';
 import type { BrowseFilter, BrowseSort } from '../catalog.ts';
+
+const VALID_SORTS: readonly BrowseSort[] = ['title', 'recent', 'year'];
+const VALID_FILTERS: readonly BrowseFilter[] = ['all', 'unwatched'];
+
+interface BrowseState {
+  sort: BrowseSort;
+  filter: BrowseFilter;
+}
+
+const DEFAULT_BROWSE_STATE: BrowseState = { sort: 'title', filter: 'all' };
+
+function readBrowseState(storageKey: string): BrowseState {
+  try {
+    const raw = sessionStorage.getItem(`streamme:browse:${storageKey}`);
+    if (!raw) return DEFAULT_BROWSE_STATE;
+    const parsed = JSON.parse(raw) as Partial<BrowseState>;
+    return {
+      sort: VALID_SORTS.includes(parsed.sort as BrowseSort)
+        ? (parsed.sort as BrowseSort)
+        : 'title',
+      filter: VALID_FILTERS.includes(parsed.filter as BrowseFilter)
+        ? (parsed.filter as BrowseFilter)
+        : 'all',
+    };
+  } catch {
+    return DEFAULT_BROWSE_STATE;
+  }
+}
+
+function writeBrowseState(storageKey: string, state: BrowseState): void {
+  try {
+    sessionStorage.setItem(`streamme:browse:${storageKey}`, JSON.stringify(state));
+  } catch {
+    // Ignore storage quota or privacy-mode errors.
+  }
+}
+
+export function usePersistedBrowseState(storageKey: string) {
+  const [state, setState] = useState<BrowseState>(() => readBrowseState(storageKey));
+
+  useEffect(() => {
+    setState(readBrowseState(storageKey));
+  }, [storageKey]);
+
+  const setSort = useCallback(
+    (sort: BrowseSort) => {
+      setState((prev) => {
+        const next: BrowseState = { ...prev, sort };
+        writeBrowseState(storageKey, next);
+        return next;
+      });
+    },
+    [storageKey],
+  );
+
+  const setFilter = useCallback(
+    (filter: BrowseFilter) => {
+      setState((prev) => {
+        const next: BrowseState = { ...prev, filter };
+        writeBrowseState(storageKey, next);
+        return next;
+      });
+    },
+    [storageKey],
+  );
+
+  return { sort: state.sort, filter: state.filter, setSort, setFilter };
+}
 
 interface BrowseControlsProps {
   sort: BrowseSort;

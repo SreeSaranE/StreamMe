@@ -1,3 +1,4 @@
+import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import type {
   PlaybackSpeed,
   Preferences,
@@ -9,6 +10,7 @@ import type {
 interface SettingsPageProps {
   prefs: Preferences;
   error: string;
+  onDismissError: () => void;
   userEmail: string;
   onUpdatePrefs: (patch: Partial<Preferences>) => void;
   onSignOut: () => void;
@@ -22,6 +24,7 @@ const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25, 1.5, 2];
 export default function SettingsPage({
   prefs,
   error,
+  onDismissError,
   userEmail,
   onUpdatePrefs,
   onSignOut,
@@ -31,11 +34,7 @@ export default function SettingsPage({
   return (
     <div className="settings-page">
       <h1 className="page-title">Settings</h1>
-      {error && (
-        <div className="banner-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorBanner message={error} onDismiss={onDismissError} />
 
       <section className="sec">
         <h2 className="sec-title">Appearance</h2>

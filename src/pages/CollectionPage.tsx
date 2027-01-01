@@ -5,9 +5,10 @@ import {
   isGroupFavorited,
   sortMoviesChronologically,
 } from '../catalog.ts';
+import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import { Icon } from '../components/Icons.tsx';
 import { MovieGrid } from '../components/MovieCard.tsx';
-import { goBack, Link, routePath } from '../router.tsx';
+import { Link, routePath } from '../router.tsx';
 
 interface CollectionPageProps {
   collection: string;
@@ -15,6 +16,7 @@ interface CollectionPageProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   error: string;
+  onDismissError: () => void;
   onFavorite: (movie: Movie) => void;
   onFavoriteGroup: (movies: Movie[], label: string) => void;
 }
@@ -25,6 +27,7 @@ export default function CollectionPage({
   progress,
   favorites,
   error,
+  onDismissError,
   onFavorite,
   onFavoriteGroup,
 }: CollectionPageProps) {
@@ -38,21 +41,20 @@ export default function CollectionPage({
     ? [span, `${list.length} movie${list.length === 1 ? '' : 's'}`].filter(Boolean).join(' · ')
     : '';
   const collectionLiked = isGroupFavorited(list, favorites);
-  const fallbackPath = list[0]?.folder
-    ? routePath({ name: 'folder', folder: list[0].folder })
-    : '/';
+  const parentFolder = list[0]?.folder || '';
 
   return (
     <div className="page">
-      {error && (
-        <div className="banner-error" role="alert">
-          {error}
-        </div>
-      )}
-      <button className="back-btn" type="button" onClick={() => goBack(fallbackPath)}>
-        <Icon name="back" size={16} />
-        <span>Back</span>
-      </button>
+      <ErrorBanner message={error} onDismiss={onDismissError} />
+      <nav className="breadcrumb" aria-label="Breadcrumb">
+        {parentFolder ? (
+          <Link to={routePath({ name: 'folder', folder: parentFolder })}>{parentFolder}</Link>
+        ) : (
+          <Link to="/">Home</Link>
+        )}
+        <Icon name="chevronRight" size={14} />
+        <span aria-current="page">{title}</span>
+      </nav>
       <div className="page-head">
         <div>
           <h1 className="page-title">{title}</h1>
