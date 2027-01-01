@@ -19,7 +19,7 @@ export type {
 };
 
 export const DEFAULT_PREFERENCES: Preferences = {
-  themeMode: 'light',
+  themeMode: 'system',
   sidebarCollapsed: false,
   resumeMode: 'auto',
   skipSeconds: 10,

@@ -242,7 +242,7 @@ describe('playback', () => {
 describe('preferences', () => {
   it('matches the chosen design defaults', () => {
     expect(DEFAULT_PREFERENCES).toMatchObject({
-      themeMode: 'light',
+      themeMode: 'system',
       sidebarCollapsed: false,
       skipSeconds: 10,
       subtitleSize: 'medium',
