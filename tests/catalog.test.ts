@@ -9,8 +9,11 @@ import {
   getMyListItems,
   getNextSeriesEpisode,
   getRecentlyAdded,
+  getSeriesHistoryEpisodes,
   getUpNext,
   groupBrowseItems,
+  groupCompletedDownloads,
+  groupHistoryItems,
   hydrateSeriesMetadata,
   isGroupFavorited,
   sortEpisodes,
@@ -326,5 +329,163 @@ describe('catalog helpers', () => {
     expect(hExtra.series_poster_url).toBe('https://img/family-guy.jpg');
     expect(hExtra.series_overview).toBe('Griffin family.');
     expect(posterSrc(hExtra)).toBe('https://img/blue-harvest.jpg');
+  });
+
+  it('groups watch history by series and orders series/episodes most recently watched first', () => {
+    const m1 = makeMovie({ drive_file_id: 'm1', title: 'Inception' });
+    const d1 = makeMovie({
+      drive_file_id: 'd1',
+      title: 'Ep 1',
+      kind: 'episode',
+      series_name: 'Dark',
+      season: 1,
+      episode: 1,
+    });
+    const d2 = makeMovie({
+      drive_file_id: 'd2',
+      title: 'Ep 2',
+      kind: 'episode',
+      series_name: ' dark ',
+      season: 1,
+      episode: 2,
+      series_poster_url: 'https://img/dark.jpg',
+    });
+    const d3 = makeMovie({
+      drive_file_id: 'd3',
+      title: 'Ep 3',
+      kind: 'episode',
+      series_name: 'Dark',
+      season: 1,
+      episode: 3,
+    });
+    const soloEp = makeMovie({
+      drive_file_id: 's1',
+      title: 'Pilot',
+      kind: 'episode',
+      series_name: 'Severance',
+      season: 1,
+      episode: 1,
+    });
+    const ungroupedEp = makeMovie({
+      drive_file_id: 'u1',
+      title: 'Standalone Ep',
+      kind: 'episode',
+      series_name: null,
+    });
+
+    const progress: Record<string, Progress> = {
+      d1: makeProgress('d1', '2026-01-01T01:00:00Z', true),
+      d2: makeProgress('d2', '2026-01-01T03:00:00Z', false),
+      d3: makeProgress('d3', '2026-01-01T03:00:00Z', true), // tie broken by episode order
+      m1: makeProgress('m1', '2026-01-01T02:00:00Z', true),
+      s1: makeProgress('s1', '2026-01-01T00:30:00Z', false),
+      u1: makeProgress('u1', '2026-01-01T01:30:00Z', false),
+    };
+
+    const grouped = groupHistoryItems([m1, d1, d2, d3, soloEp, ungroupedEp], progress);
+    expect(
+      grouped.map((g) => (g.kind === 'series' ? `series:${g.name}` : `movie:${g.movie.drive_file_id}`)),
+    ).toEqual(['series:Dark', 'movie:m1', 'movie:u1', 'series:Severance']);
+
+    const dark = grouped[0];
+    expect(dark.kind).toBe('series');
+    if (dark.kind === 'series') {
+      expect(dark.episodes.map((e) => e.drive_file_id)).toEqual(['d2', 'd3', 'd1']);
+      expect(dark.latestEpisode.drive_file_id).toBe('d2');
+      expect(dark.latestUpdatedAt).toBe('2026-01-01T03:00:00Z');
+      expect(dark.posterMovie.drive_file_id).toBe('d2');
+    }
+
+    expect(
+      getSeriesHistoryEpisodes([m1, d1, d2, d3, soloEp], progress, 'DARK').map((e) => e.drive_file_id),
+    ).toEqual(['d2', 'd3', 'd1']);
+    expect(getSeriesHistoryEpisodes([m1, d1], progress, '')).toEqual([]);
+  });
+
+  it('groups completed downloads by series and season with offline poster preference', () => {
+    const mk = (
+      id: string,
+      overrides: Partial<Movie>,
+      meta?: { posterUri?: string | null; completedAt?: string; createdAt?: string },
+    ) => ({
+      id,
+      movie: makeMovie({ drive_file_id: id, ...overrides }),
+      posterUri: meta?.posterUri ?? null,
+      completedAt: meta?.completedAt,
+      createdAt: meta?.createdAt,
+    });
+
+    const records = [
+      mk('m1', { title: 'Arrival' }, { completedAt: '2026-01-02T00:00:00Z' }),
+      mk(
+        'd-extra',
+        { title: 'Special', kind: 'episode', series_name: 'Dark', season: 0, episode: 1 },
+        { completedAt: '2026-01-01T04:00:00Z' },
+      ),
+      mk(
+        'd-null',
+        { title: 'Bonus', kind: 'episode', series_name: 'Dark', season: null, episode: 1 },
+        { completedAt: '2026-01-01T03:00:00Z' },
+      ),
+      mk(
+        'd-s2e1',
+        { title: 'S2 Ep 1', kind: 'episode', series_name: 'dark', season: 2, episode: 1 },
+        { posterUri: 'file:///dark-poster.jpg', completedAt: '2026-01-03T00:00:00Z' },
+      ),
+      mk(
+        'd-s1e2',
+        {
+          title: 'S1 Ep 2',
+          kind: 'episode',
+          series_name: 'Dark',
+          season: 1,
+          episode: 2,
+          poster_url: 'https://img/dark.jpg',
+        },
+        { completedAt: '2026-01-01T02:00:00Z' },
+      ),
+      mk(
+        'd-s1e1',
+        { title: 'S1 Ep 1', kind: 'episode', series_name: 'Dark', season: 1, episode: 1 },
+        { completedAt: '2026-01-01T01:00:00Z' },
+      ),
+      mk(
+        'n-2',
+        { title: 'Part B', kind: 'episode', series_name: 'NoSeasonShow', season: null, episode: 2 },
+        { createdAt: '2026-01-01T00:00:00Z' },
+      ),
+      mk(
+        'n-1',
+        { title: 'Part A', kind: 'episode', series_name: 'NoSeasonShow', season: null, episode: 1 },
+        { createdAt: '2026-01-01T00:30:00Z' },
+      ),
+    ];
+
+    const grouped = groupCompletedDownloads(records);
+    expect(
+      grouped.map((g) => (g.kind === 'series' ? `series:${g.name}` : `movie:${g.item.id}`)),
+    ).toEqual(['series:Dark', 'movie:m1', 'series:NoSeasonShow']);
+
+    const dark = grouped[0];
+    expect(dark.kind).toBe('series');
+    if (dark.kind === 'series') {
+      expect(dark.hasSeasonInfo).toBe(true);
+      expect(dark.posterItem.id).toBe('d-s2e1');
+      expect(dark.latestTimestamp).toBe('2026-01-03T00:00:00Z');
+      expect(dark.seasons.map((s) => s.label)).toEqual(['Season 1', 'Season 2', 'Other', 'Extra']);
+      expect(dark.seasons[0].episodes.map((r) => r.id)).toEqual(['d-s1e1', 'd-s1e2']);
+      expect(dark.seasons[1].episodes.map((r) => r.id)).toEqual(['d-s2e1']);
+      expect(dark.seasons[2].episodes.map((r) => r.id)).toEqual(['d-null']);
+      expect(dark.seasons[3].episodes.map((r) => r.id)).toEqual(['d-extra']);
+    }
+
+    const noSeason = grouped[2];
+    expect(noSeason.kind).toBe('series');
+    if (noSeason.kind === 'series') {
+      expect(noSeason.hasSeasonInfo).toBe(false);
+      expect(noSeason.seasons).toHaveLength(1);
+      expect(noSeason.seasons[0].label).toBe('');
+      expect(noSeason.seasons[0].episodes.map((r) => r.id)).toEqual(['n-1', 'n-2']);
+    }
   });
 });

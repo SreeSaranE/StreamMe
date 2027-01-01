@@ -364,3 +364,277 @@ export function getRecentlyAdded(
     progress: options?.progress ?? {},
   }).slice(0, limit);
 }
+
+export interface HistoryMovieItem {
+  kind: 'movie';
+  movie: Movie;
+  updatedAt: string;
+}
+
+export interface HistorySeriesItem {
+  kind: 'series';
+  name: string;
+  episodes: Movie[];
+  posterMovie: Movie;
+  latestUpdatedAt: string;
+  latestEpisode: Movie;
+}
+
+export type HistoryItem = HistoryMovieItem | HistorySeriesItem;
+
+function compareEpisodeOrder(a: Movie, b: Movie): number {
+  const sa = a.season ?? 1;
+  const sb = b.season ?? 1;
+  if (sa !== sb) {
+    if (sa === EXTRA_SEASON) return 1;
+    if (sb === EXTRA_SEASON) return -1;
+    return sa - sb;
+  }
+  const ea = a.episode ?? Number.POSITIVE_INFINITY;
+  const eb = b.episode ?? Number.POSITIVE_INFINITY;
+  if (ea !== eb) return ea - eb;
+  return a.title.localeCompare(b.title);
+}
+
+function compareWatchedEpisodes(
+  a: Movie,
+  b: Movie,
+  progress: Record<string, Progress>,
+): number {
+  const ta = progress[a.drive_file_id]?.updated_at ?? '';
+  const tb = progress[b.drive_file_id]?.updated_at ?? '';
+  const timeDiff = tb.localeCompare(ta);
+  if (timeDiff !== 0) return timeDiff;
+  return compareEpisodeOrder(a, b);
+}
+
+export function groupHistoryItems(
+  movies: Movie[],
+  progress: Record<string, Progress>,
+): HistoryItem[] {
+  const seriesBuckets = new Map<string, { name: string; list: Movie[] }>();
+  const items: HistoryItem[] = [];
+
+  for (const m of movies) {
+    const p = progress[m.drive_file_id];
+    if (!p) continue;
+    if (isEpisode(m) && m.series_name?.trim()) {
+      const name = m.series_name.trim();
+      const key = name.toLowerCase();
+      const bucket = seriesBuckets.get(key) ?? { name, list: [] };
+      bucket.list.push(m);
+      seriesBuckets.set(key, bucket);
+    } else {
+      items.push({
+        kind: 'movie',
+        movie: m,
+        updatedAt: p.updated_at ?? '',
+      });
+    }
+  }
+
+  for (const bucket of seriesBuckets.values()) {
+    const episodes = [...bucket.list].sort((a, b) => compareWatchedEpisodes(a, b, progress));
+    const latestEpisode = episodes[0];
+    const latestUpdatedAt = progress[latestEpisode.drive_file_id]?.updated_at ?? '';
+    const posterMovie = episodes.find(hasPoster) ?? latestEpisode;
+    items.push({
+      kind: 'series',
+      name: bucket.name,
+      episodes,
+      posterMovie,
+      latestUpdatedAt,
+      latestEpisode,
+    });
+  }
+
+  return items.sort((a, b) => {
+    const ta = a.kind === 'series' ? a.latestUpdatedAt : a.updatedAt;
+    const tb = b.kind === 'series' ? b.latestUpdatedAt : b.updatedAt;
+    const timeDiff = tb.localeCompare(ta);
+    if (timeDiff !== 0) return timeDiff;
+    const la = a.kind === 'series' ? a.name : a.movie.title;
+    const lb = b.kind === 'series' ? b.name : b.movie.title;
+    return la.localeCompare(lb);
+  });
+}
+
+export function getSeriesHistoryEpisodes(
+  movies: Movie[],
+  progress: Record<string, Progress>,
+  seriesName: string,
+): Movie[] {
+  const key = seriesName.trim().toLowerCase();
+  if (!key) return [];
+  return movies
+    .filter(
+      (m) =>
+        isEpisode(m) &&
+        m.series_name?.trim().toLowerCase() === key &&
+        Boolean(progress[m.drive_file_id]),
+    )
+    .sort((a, b) => compareWatchedEpisodes(a, b, progress));
+}
+
+export interface DownloadGroupable {
+  movie: Movie;
+  posterUri?: string | null;
+  completedAt?: string;
+  createdAt?: string;
+}
+
+export interface DownloadedSeasonGroup<T extends DownloadGroupable> {
+  season: number | null;
+  label: string;
+  episodes: T[];
+}
+
+export interface DownloadedSeriesGroup<T extends DownloadGroupable> {
+  kind: 'series';
+  name: string;
+  posterItem: T;
+  episodes: T[];
+  seasons: DownloadedSeasonGroup<T>[];
+  hasSeasonInfo: boolean;
+  latestTimestamp: string;
+}
+
+export interface DownloadedMovieGroup<T extends DownloadGroupable> {
+  kind: 'movie';
+  item: T;
+  latestTimestamp: string;
+}
+
+export type DownloadedGroupItem<T extends DownloadGroupable> =
+  | DownloadedMovieGroup<T>
+  | DownloadedSeriesGroup<T>;
+
+function getDownloadTimestamp(record: DownloadGroupable): string {
+  return record.completedAt ?? record.createdAt ?? '';
+}
+
+function compareEpisodeForDownloads(a: Movie, b: Movie): number {
+  const sa = a.season;
+  const sb = b.season;
+  if (sa !== sb) {
+    if (sa === EXTRA_SEASON) return 1;
+    if (sb === EXTRA_SEASON) return -1;
+    if (sa == null) return 1;
+    if (sb == null) return -1;
+    return sa - sb;
+  }
+  const ea = a.episode ?? Number.POSITIVE_INFINITY;
+  const eb = b.episode ?? Number.POSITIVE_INFINITY;
+  if (ea !== eb) return ea - eb;
+  return a.title.localeCompare(b.title);
+}
+
+export function groupCompletedDownloads<T extends DownloadGroupable>(
+  records: T[],
+): DownloadedGroupItem<T>[] {
+  const seriesBuckets = new Map<string, { name: string; list: T[] }>();
+  const items: DownloadedGroupItem<T>[] = [];
+
+  for (const record of records) {
+    const m = record.movie;
+    if (isEpisode(m) && m.series_name?.trim()) {
+      const name = m.series_name.trim();
+      const key = name.toLowerCase();
+      const bucket = seriesBuckets.get(key) ?? { name, list: [] };
+      bucket.list.push(record);
+      seriesBuckets.set(key, bucket);
+    } else {
+      items.push({
+        kind: 'movie',
+        item: record,
+        latestTimestamp: getDownloadTimestamp(record),
+      });
+    }
+  }
+
+  for (const bucket of seriesBuckets.values()) {
+    const episodes = [...bucket.list].sort((a, b) =>
+      compareEpisodeForDownloads(a.movie, b.movie),
+    );
+    const bySeason = new Map<number, T[]>();
+    const unseasoned: T[] = [];
+
+    for (const rec of episodes) {
+      if (rec.movie.season != null) {
+        const list = bySeason.get(rec.movie.season) ?? [];
+        list.push(rec);
+        bySeason.set(rec.movie.season, list);
+      } else {
+        unseasoned.push(rec);
+      }
+    }
+
+    const hasSeasonInfo = bySeason.size > 0;
+    const seasons: DownloadedSeasonGroup<T>[] = [];
+
+    if (hasSeasonInfo) {
+      const orderedSeasons = sortSeasons([...bySeason.keys()]);
+      const regularSeasons = orderedSeasons.filter((s) => s !== EXTRA_SEASON);
+      const hasExtra = orderedSeasons.includes(EXTRA_SEASON);
+
+      for (const s of regularSeasons) {
+        seasons.push({
+          season: s,
+          label: formatSeasonLabel(s),
+          episodes: bySeason.get(s)!,
+        });
+      }
+      if (unseasoned.length > 0) {
+        seasons.push({
+          season: null,
+          label: 'Other',
+          episodes: unseasoned,
+        });
+      }
+      if (hasExtra) {
+        seasons.push({
+          season: EXTRA_SEASON,
+          label: formatSeasonLabel(EXTRA_SEASON),
+          episodes: bySeason.get(EXTRA_SEASON)!,
+        });
+      }
+    } else {
+      seasons.push({
+        season: null,
+        label: '',
+        episodes: unseasoned,
+      });
+    }
+
+    const posterItem =
+      episodes.find((r) => Boolean(r.posterUri)) ??
+      episodes.find((r) => hasPoster(r.movie)) ??
+      episodes[0];
+
+    let latestTimestamp = '';
+    for (const rec of episodes) {
+      const ts = getDownloadTimestamp(rec);
+      if (ts.localeCompare(latestTimestamp) > 0) {
+        latestTimestamp = ts;
+      }
+    }
+
+    items.push({
+      kind: 'series',
+      name: bucket.name,
+      posterItem,
+      episodes,
+      seasons,
+      hasSeasonInfo,
+      latestTimestamp,
+    });
+  }
+
+  return items.sort((a, b) => {
+    const timeDiff = b.latestTimestamp.localeCompare(a.latestTimestamp);
+    if (timeDiff !== 0) return timeDiff;
+    const la = a.kind === 'series' ? a.name : a.item.movie.title;
+    const lb = b.kind === 'series' ? b.name : b.item.movie.title;
+    return la.localeCompare(lb);
+  });
+}
