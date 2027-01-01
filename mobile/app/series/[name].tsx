@@ -295,6 +295,26 @@ export default function SeriesScreen() {
                 : 0;
             const liked = favorites.has(ep.drive_file_id);
             const dl = getDownload(ep.drive_file_id);
+            const dlPct =
+              dl && dl.totalBytes > 0
+                ? Math.min(100, Math.round((dl.bytesWritten / dl.totalBytes) * 100))
+                : 0;
+            const isDownloading = dl?.status === 'downloading';
+            const isPaused = dl?.status === 'paused';
+            const isQueued = dl?.status === 'queued';
+            const dlStatusText = isDownloading
+              ? dl.totalBytes > 0
+                ? `Downloading ${dlPct}% · ${formatBytes(dl.bytesWritten)} / ${formatBytes(dl.totalBytes)}`
+                : `Downloading ${dlPct}%`
+              : isPaused
+                ? dl.totalBytes > 0
+                  ? `Paused ${dlPct}% · ${formatBytes(dl.bytesWritten)} / ${formatBytes(dl.totalBytes)}`
+                  : `Paused ${dlPct}%`
+                : isQueued
+                  ? dl.totalBytes > 0
+                    ? `Download queued · ${formatBytes(dl.totalBytes)}`
+                    : 'Download queued'
+                  : '';
             const dlIcon: keyof typeof Ionicons.glyphMap = !dl
               ? 'download-outline'
               : dl.status === 'queued'
@@ -311,6 +331,17 @@ export default function SeriesScreen() {
               : dl.status === 'error'
                 ? colors.danger
                 : colors.text;
+            const dlA11yLabel = !dl
+              ? `Download ${ep.title}`
+              : isDownloading
+                ? `Downloading ${ep.title}, ${dlPct}%`
+                : isPaused
+                  ? `Paused ${ep.title}, ${dlPct}%`
+                  : isQueued
+                    ? `Download queued for ${ep.title}`
+                    : dl.status === 'error'
+                      ? `Download failed for ${ep.title}`
+                      : `${ep.title} downloaded`;
             const epCode =
               ep.episode != null
                 ? `E${String(ep.episode).padStart(2, '0')}`
@@ -346,6 +377,24 @@ export default function SeriesScreen() {
                     {meta ? (
                       <Text style={[styles.epMeta, { color: colors.muted }]}>{meta}</Text>
                     ) : null}
+                    {dlStatusText ? (
+                      <Text style={[styles.epDlMeta, { color: colors.muted }]} numberOfLines={1}>
+                        {dlStatusText}
+                      </Text>
+                    ) : null}
+                    {isDownloading || isPaused ? (
+                      <View style={[styles.epDlTrack, { backgroundColor: colors.active }]}>
+                        <View
+                          style={[
+                            styles.epProgressFill,
+                            {
+                              width: `${dlPct}%`,
+                              backgroundColor: isDownloading ? colors.text : colors.muted,
+                            },
+                          ]}
+                        />
+                      </View>
+                    ) : null}
                     {p ? (
                       <View style={[styles.epProgressTrack, { backgroundColor: colors.active }]}>
                         <View
@@ -376,16 +425,23 @@ export default function SeriesScreen() {
 
                 <Pressable
                   accessibilityRole="button"
-                  accessibilityLabel={
-                    dl?.status === 'completed'
-                      ? `${ep.title} downloaded`
-                      : `Download ${ep.title}`
-                  }
+                  accessibilityLabel={dlA11yLabel}
                   hitSlop={6}
                   onPress={() => handleEpisodeDownload(ep)}
-                  style={styles.epIconBtn}
+                  style={
+                    isDownloading || isPaused
+                      ? [styles.epDlPill, { borderColor: colors.borderStrong }]
+                      : styles.epIconBtn
+                  }
                 >
-                  <Ionicons name={dlIcon} size={16} color={dlColor} />
+                  <Ionicons
+                    name={dlIcon}
+                    size={isDownloading || isPaused ? 15 : 16}
+                    color={dlColor}
+                  />
+                  {isDownloading || isPaused ? (
+                    <Text style={[styles.epDlPct, { color: colors.text }]}>{dlPct}%</Text>
+                  ) : null}
                 </Pressable>
 
                 <Pressable
@@ -513,6 +569,16 @@ const styles = StyleSheet.create({
   epMeta: {
     fontSize: 12,
   },
+  epDlMeta: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  epDlTrack: {
+    height: 2,
+    borderRadius: 1,
+    overflow: 'hidden',
+    marginTop: 2,
+  },
   epProgressTrack: {
     height: 3,
     borderRadius: 2,
@@ -521,6 +587,22 @@ const styles = StyleSheet.create({
   },
   epProgressFill: {
     height: '100%',
+  },
+  epDlPill: {
+    height: 28,
+    paddingHorizontal: 8,
+    borderRadius: 6,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    marginHorizontal: 2,
+  },
+  epDlPct: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   epIconBtn: {
     width: 32,
