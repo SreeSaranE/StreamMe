@@ -565,6 +565,7 @@ export default function Player({
           onSearchLangChange={subtitles.setSearchLang}
           onSearchOnline={(lang, query) => void subtitles.searchOnline(lang, query)}
           onDownloadOnline={(candidate) => void handleDownloadOnlineSubtitle(candidate)}
+          onSaveOnlineLocal={(track) => void subtitles.saveOnlineLocal(track)}
           onDeleteOnline={(track) => void subtitles.deleteOnline(track)}
           onToggleSpeedMenu={() => {
             stage.setTracksMenuOpen(false);

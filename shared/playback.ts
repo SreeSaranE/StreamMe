@@ -441,3 +441,32 @@ export function unlockScreenOrientation(
     // Ignore unsupported or rejected unlock calls.
   }
 }
+
+export function buildLocalSubtitleFilename(
+  movie: { name?: string | null; title: string; year?: number | null },
+  track: { lang?: string | null; label?: string | null },
+  content: string,
+  driveFileName?: string | null,
+): string {
+  const sourceName = (driveFileName?.trim() || movie.name?.trim() || '');
+  const rawStem = sourceName
+    ? sourceName.replace(/\.[^.]+$/, '')
+    : movie.year
+      ? `${movie.title} (${movie.year})`
+      : movie.title;
+
+  const stem =
+    rawStem
+      .replace(/[<>:"/\\|?*\x00-\x1f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .replace(/[. ]+$/g, '')
+      .trim() || 'subtitle';
+
+  const suffixParts: string[] = [];
+  const lang = (track.lang ?? '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '');
+  if (lang && lang !== 'und') suffixParts.push(lang);
+  if (/\(HI\)/i.test(track.label ?? '')) suffixParts.push('hi');
+
+  const ext = /^\uFEFF?\s*WEBVTT(?:\s|$)/i.test(content) ? 'vtt' : 'srt';
+  return `${[stem, ...suffixParts].join('.')}.${ext}`;
+}

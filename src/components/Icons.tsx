@@ -23,7 +23,9 @@ type IconName =
   | 'cc'
   | 'expand'
   | 'minimize'
-  | 'check';
+  | 'check'
+  | 'shield'
+  | 'download';
 
 const PATHS: Record<IconName, ReactNode> = {
   home: (
@@ -233,6 +235,13 @@ const PATHS: Record<IconName, ReactNode> = {
   expand: <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />,
   minimize: <path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7" />,
   check: <path d="M20 6 9 17l-5-5" />,
+  shield: <path d="M12 3 4 6v6c0 5 3.4 8.2 8 9 4.6-.8 8-4 8-9V6l-8-3Z" />,
+  download: (
+    <>
+      <path d="M12 3v12m0 0-4-4m4 4 4-4" />
+      <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />
+    </>
+  ),
 };
 
 interface IconProps {

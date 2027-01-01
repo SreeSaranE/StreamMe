@@ -24,6 +24,7 @@ import {
   type Progress,
 } from './api.ts';
 import Layout from './components/Layout.tsx';
+import { Link } from './router.tsx';
 import CollectionPage from './pages/CollectionPage.tsx';
 import FolderPage from './pages/FolderPage.tsx';
 import HistoryPage from './pages/HistoryPage.tsx';
@@ -44,6 +45,7 @@ const loadWatchPage = () => import('./pages/WatchPage.tsx');
 let watchPagePrefetched = false;
 const WatchPage = lazy(loadWatchPage);
 const SettingsPage = lazy(() => import('./pages/SettingsPage.tsx'));
+const AdminPage = lazy(() => import('./pages/AdminPage.tsx'));
 
 interface RouteErrorBoundaryProps {
   resetKey: string;
@@ -176,6 +178,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
   const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [ready, setReady] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState('');
   const [denied, setDenied] = useState(false);
@@ -246,6 +249,9 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
       case 'settings':
         document.title = 'Settings — StreamMe';
         break;
+      case 'admin':
+        document.title = 'Administration — StreamMe';
+        break;
       case 'watch': {
         const movie = movies.find((m) => m.drive_file_id === route.id);
         document.title = movie
@@ -297,13 +303,19 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
     setDenied(false);
     (async () => {
       try {
+        let admin = false;
         const { movies: current, progress: loadedProgress, favorites: loadedFavorites } =
           await runStartup({
-            getDriveToken,
+            getDriveToken: async () => {
+              const tok = await getDriveToken();
+              admin = Boolean(tok.isAdmin);
+              return tok;
+            },
             startStreaming,
             fetchLibrary,
           });
         if (cancelled) return;
+        setIsAdmin(admin);
         setMovies(current);
         setProgress(loadedProgress);
         setFavorites(loadedFavorites);
@@ -622,17 +634,47 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
           >
             <SettingsPage
               prefs={prefs}
-              movies={movies}
-              syncing={syncing}
               error={error}
               userEmail={userEmail}
               onUpdatePrefs={onUpdatePrefs}
-              onSync={() => sync(true)}
-              onRefreshMetadata={() => sync(true, true)}
               onSignOut={signOut}
             />
           </Suspense>
         </RouteErrorBoundary>
+      );
+      break;
+    case 'admin':
+      page = isAdmin ? (
+        <RouteErrorBoundary resetKey="admin">
+          <Suspense
+            fallback={
+              <div className="page">
+                <div className="spinner" aria-label="Loading" />
+              </div>
+            }
+          >
+            <AdminPage
+              prefs={prefs}
+              movies={movies}
+              syncing={syncing}
+              error={error}
+              onUpdatePrefs={onUpdatePrefs}
+              onSync={() => sync(true)}
+              onRefreshMetadata={() => sync(true, true)}
+              onNotify={notify}
+            />
+          </Suspense>
+        </RouteErrorBoundary>
+      ) : (
+        <div className="page">
+          <div className="empty-state">
+            <h2 className="sentence">Admin access required</h2>
+            <p>Only administrators can access this page.</p>
+            <Link className="btn" to="/">
+              Back to Home
+            </Link>
+          </div>
+        </div>
       );
       break;
     case 'not-found':
@@ -648,6 +690,7 @@ function Library({ session, prefs, onUpdatePrefs }: LibraryProps) {
         syncing={syncing}
         collapsed={prefs.sidebarCollapsed}
         userEmail={userEmail}
+        isAdmin={isAdmin}
         onSync={() => sync(true)}
         onToggleCollapse={() => onUpdatePrefs({ sidebarCollapsed: !prefs.sidebarCollapsed })}
       >

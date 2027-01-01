@@ -9,6 +9,7 @@ interface SidebarProps {
   collapsed: boolean;
   mobileOpen: boolean;
   userEmail: string;
+  isAdmin: boolean;
   onSync: () => void;
   onToggleCollapse: () => void;
   onCloseMobile: () => void;
@@ -21,6 +22,7 @@ export default function Sidebar({
   collapsed,
   mobileOpen,
   userEmail,
+  isAdmin,
   onSync,
   onToggleCollapse,
   onCloseMobile,
@@ -127,6 +129,17 @@ export default function Sidebar({
             <Icon name="refresh" size={17} className={syncing ? 'spin' : ''} />
             <span className="nav-label">{syncing ? 'Syncing…' : 'Refresh'}</span>
           </button>
+          {isAdmin && (
+            <Link
+              className={route.name === 'admin' ? 'nav-item active' : 'nav-item'}
+              to="/admin"
+              title="Administration"
+              onClick={onCloseMobile}
+            >
+              <Icon name="shield" size={17} />
+              <span className="nav-label">Administration</span>
+            </Link>
+          )}
           <Link
             className={route.name === 'settings' ? 'acct-btn active' : 'acct-btn'}
             to="/settings"

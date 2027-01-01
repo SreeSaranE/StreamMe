@@ -1,4 +1,12 @@
-import type { Movie, Progress, SeriesMeta } from './types';
+import { resolveSubtitles } from './playback';
+import type {
+  LibraryStats,
+  Movie,
+  Progress,
+  SeriesMeta,
+  SubtitleAuditItem,
+  SubtitleTrack,
+} from './types';
 
 export interface CollectionItem {
   kind: 'collection';
@@ -637,4 +645,95 @@ export function groupCompletedDownloads<T extends DownloadGroupable>(
     const lb = b.kind === 'series' ? b.name : b.item.movie.title;
     return la.localeCompare(lb);
   });
+}
+
+export function getLibraryStats(movies: Movie[]): LibraryStats {
+  let movieCount = 0;
+  let episodeCount = 0;
+  let extraCount = 0;
+  const seriesKeys = new Set<string>();
+
+  for (const m of movies) {
+    if (isEpisode(m)) {
+      episodeCount += 1;
+      if (isExtraEpisode(m)) extraCount += 1;
+      const key = (m.series_name ?? '').trim().toLowerCase();
+      if (key) seriesKeys.add(key);
+    } else {
+      movieCount += 1;
+    }
+  }
+
+  return {
+    movieCount,
+    seriesCount: seriesKeys.size,
+    episodeCount,
+    extraCount,
+    totalVideos: movies.length,
+  };
+}
+
+function compareAuditItems(a: SubtitleAuditItem, b: SubtitleAuditItem): number {
+  const titleDiff = a.displayTitle.localeCompare(b.displayTitle);
+  if (titleDiff !== 0) return titleDiff;
+  if (a.kind === 'episode' && b.kind === 'episode') {
+    const sa = a.movie.season ?? 1;
+    const sb = b.movie.season ?? 1;
+    if (sa !== sb) {
+      if (sa === EXTRA_SEASON) return 1;
+      if (sb === EXTRA_SEASON) return -1;
+      return sa - sb;
+    }
+    const ea = a.movie.episode ?? Number.POSITIVE_INFINITY;
+    const eb = b.movie.episode ?? Number.POSITIVE_INFINITY;
+    if (ea !== eb) return ea - eb;
+  }
+  return a.subtitle.localeCompare(b.subtitle);
+}
+
+export function buildSubtitleAudit(
+  movies: Movie[],
+  cachedByMovie: Record<string, SubtitleTrack[]>,
+): SubtitleAuditItem[] {
+  const items: SubtitleAuditItem[] = movies.map((movie) => {
+    const driveSubtitles = resolveSubtitles(movie);
+    const onlineSubtitles = cachedByMovie[movie.drive_file_id] ?? [];
+    const seen = new Set<string>();
+    for (const s of driveSubtitles) seen.add(s.id);
+    for (const s of onlineSubtitles) seen.add(s.id);
+    const totalSubtitles = seen.size;
+
+    const ep = isEpisode(movie);
+    if (ep) {
+      const code = formatEpisodeCode(movie.season, movie.episode);
+      const displayTitle = movie.series_name?.trim() || movie.title;
+      const epDetail = movie.series_name?.trim()
+        ? movie.episode_title || movie.title
+        : movie.episode_title || '';
+      const subtitle = [code, epDetail].filter(Boolean).join(' · ');
+      return {
+        movie,
+        kind: 'episode',
+        displayTitle,
+        subtitle,
+        driveSubtitles,
+        onlineSubtitles,
+        totalSubtitles,
+        hasSubtitles: totalSubtitles > 0,
+      };
+    }
+
+    return {
+      movie,
+      kind: 'movie',
+      displayTitle: movie.title,
+      subtitle: [movie.year, movie.folder].filter(Boolean).join(' · '),
+      driveSubtitles,
+      onlineSubtitles,
+      totalSubtitles,
+      hasSubtitles: totalSubtitles > 0,
+    };
+  });
+
+  return items.sort(compareAuditItems);
 }

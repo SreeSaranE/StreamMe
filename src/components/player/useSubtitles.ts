@@ -8,6 +8,7 @@ import {
   fetchCachedSubtitles,
   fetchCachedSubtitleText,
   isOnlineSubtitleId,
+  saveCachedSubtitleLocally,
   searchOnlineSubtitles,
   type Movie,
   type OnlineSubtitleCandidate,
@@ -301,6 +302,20 @@ export function useSubtitles({ movie, autoSubtitles, videoRef }: UseSubtitlesOpt
     [movie.drive_file_id],
   );
 
+  const saveOnlineLocal = useCallback(
+    async (track: SubtitleTrack): Promise<void> => {
+      const movieId = movie.drive_file_id;
+      setOnlineError('');
+      try {
+        await saveCachedSubtitleLocally(movie, track, onlineContentRef.current.get(track.id));
+      } catch (e) {
+        if (activeMovieIdRef.current !== movieId) return;
+        setOnlineError(e instanceof Error ? e.message : 'Could not download subtitle.');
+      }
+    },
+    [movie],
+  );
+
   return {
     availableSubtitles,
     selectedSubId,
@@ -320,5 +335,6 @@ export function useSubtitles({ movie, autoSubtitles, videoRef }: UseSubtitlesOpt
     searchOnline,
     downloadOnline,
     deleteOnline,
+    saveOnlineLocal,
   };
 }

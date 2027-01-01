@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { resolveFolderIcon } from '../shared/folder-icons.ts';
 import { posterSrc, type Movie, type Progress, type SeriesMeta } from '../src/api.ts';
 import {
+  buildSubtitleAudit,
   filterAndSortBrowseItems,
   formatEpisodeCode,
   formatSeasonLabel,
   formatYearRange,
   getContinueWatching,
+  getLibraryStats,
   getMyListItems,
   getNextSeriesEpisode,
   getRecentlyAdded,
@@ -36,6 +38,7 @@ function makeMovie(overrides: Partial<Movie>): Movie {
     poster_mime_type: overrides.poster_mime_type ?? null,
     poster_url: overrides.poster_url ?? null,
     overview: overrides.overview ?? null,
+    subtitles: overrides.subtitles ?? null,
     kind: overrides.kind ?? 'movie',
     collection_name: overrides.collection_name ?? null,
     series_name: overrides.series_name ?? null,
@@ -523,5 +526,110 @@ describe('catalog helpers', () => {
 
     expect(resolveFolderIcon('Random Stuff')).toBe('folder');
     expect(resolveFolderIcon('   ')).toBe('folder');
+  });
+
+  it('computes library stats for movies, series, episodes, and extras', () => {
+    expect(getLibraryStats([])).toEqual({
+      movieCount: 0,
+      seriesCount: 0,
+      episodeCount: 0,
+      extraCount: 0,
+      totalVideos: 0,
+    });
+
+    const movies: Movie[] = [
+      makeMovie({ drive_file_id: 'm1', title: 'Arrival', kind: 'movie' }),
+      makeMovie({ drive_file_id: 'm2', title: 'Dune', kind: 'movie' }),
+      makeMovie({ drive_file_id: 'e1', title: 'S1E1', kind: 'episode', series_name: 'Dark', season: 1, episode: 1 }),
+      makeMovie({ drive_file_id: 'e2', title: 'S1E2', kind: 'episode', series_name: 'dark', season: 1, episode: 2 }),
+      makeMovie({ drive_file_id: 'e3', title: 'Extra', kind: 'episode', series_name: 'Dark', season: 0, episode: 1 }),
+      makeMovie({ drive_file_id: 'e4', title: 'Pilot', kind: 'episode', series_name: 'Severance', season: 1, episode: 1 }),
+    ];
+
+    expect(getLibraryStats(movies)).toEqual({
+      movieCount: 2,
+      seriesCount: 2,
+      episodeCount: 4,
+      extraCount: 1,
+      totalVideos: 6,
+    });
+  });
+
+  it('builds subtitle audit combining Drive sidecars and cached online tracks', () => {
+    const movies: Movie[] = [
+      makeMovie({
+        drive_file_id: 'm1',
+        title: 'Dune',
+        year: 2021,
+        folder: 'Hollywood',
+        subtitles: [{ id: 'sub-drive-1', lang: 'en', label: 'English' }],
+      }),
+      makeMovie({
+        drive_file_id: 'm2',
+        title: 'Arrival',
+        year: 2016,
+        folder: 'Hollywood',
+      }),
+      makeMovie({
+        drive_file_id: 'e2',
+        title: 'Dark S01E02',
+        kind: 'episode',
+        series_name: 'Dark',
+        season: 1,
+        episode: 2,
+        episode_title: 'Lies',
+      }),
+      makeMovie({
+        drive_file_id: 'e1',
+        title: 'Dark S01E01',
+        kind: 'episode',
+        series_name: 'Dark',
+        season: 1,
+        episode: 1,
+        episode_title: 'Secrets',
+      }),
+      makeMovie({
+        drive_file_id: 'e0',
+        title: 'Standalone Ep',
+        kind: 'episode',
+        series_name: null,
+        season: 1,
+        episode: 1,
+      }),
+    ];
+
+    const audit = buildSubtitleAudit(movies, {
+      e1: [
+        {
+          id: 'online:uuid-1',
+          cacheId: 'uuid-1',
+          lang: 'en',
+          label: 'English',
+          source: 'online',
+          provider: 'subdl',
+        },
+      ],
+    });
+
+    expect(audit.map((a) => a.movie.drive_file_id)).toEqual(['m2', 'e1', 'e2', 'm1', 'e0']);
+
+    const arrival = audit[0];
+    expect(arrival.hasSubtitles).toBe(false);
+    expect(arrival.subtitle).toBe('2016 · Hollywood');
+
+    const dark1 = audit[1];
+    expect(dark1.displayTitle).toBe('Dark');
+    expect(dark1.subtitle).toBe('S01E01 · Secrets');
+    expect(dark1.hasSubtitles).toBe(true);
+    expect(dark1.onlineSubtitles).toHaveLength(1);
+    expect(dark1.totalSubtitles).toBe(1);
+
+    const dune = audit[3];
+    expect(dune.hasSubtitles).toBe(true);
+    expect(dune.driveSubtitles).toHaveLength(1);
+
+    const standalone = audit[4];
+    expect(standalone.displayTitle).toBe('Standalone Ep');
+    expect(standalone.subtitle).toBe('S01E01');
   });
 });

@@ -9,6 +9,7 @@ interface LayoutProps {
   syncing: boolean;
   collapsed: boolean;
   userEmail: string;
+  isAdmin: boolean;
   onSync: () => void;
   onToggleCollapse: () => void;
   children: ReactNode;
@@ -20,6 +21,7 @@ export default function Layout({
   syncing,
   collapsed,
   userEmail,
+  isAdmin,
   onSync,
   onToggleCollapse,
   children,
@@ -46,6 +48,7 @@ export default function Layout({
         collapsed={collapsed}
         mobileOpen={mobileNavOpen}
         userEmail={userEmail}
+        isAdmin={isAdmin}
         onSync={onSync}
         onToggleCollapse={onToggleCollapse}
         onCloseMobile={() => setMobileNavOpen(false)}

@@ -49,6 +49,7 @@ interface PlayerControlsProps {
   onSearchLangChange: (lang: string) => void;
   onSearchOnline: (lang?: string, query?: string) => void;
   onDownloadOnline: (candidate: OnlineSubtitleCandidate) => void;
+  onSaveOnlineLocal: (track: SubtitleTrack) => void;
   onDeleteOnline: (track: SubtitleTrack) => void;
   onToggleSpeedMenu: () => void;
   onSpeedChange: (speed: PlaybackSpeed) => void;
@@ -98,6 +99,7 @@ export function PlayerControls({
   onSearchLangChange,
   onSearchOnline,
   onDownloadOnline,
+  onSaveOnlineLocal,
   onDeleteOnline,
   onToggleSpeedMenu,
   onSpeedChange,
@@ -258,6 +260,7 @@ export function PlayerControls({
             onSearchLangChange={onSearchLangChange}
             onSearchOnline={onSearchOnline}
             onDownloadOnline={onDownloadOnline}
+            onSaveOnlineLocal={onSaveOnlineLocal}
             onDeleteOnline={onDeleteOnline}
           />
           <div className="speed-wrap">

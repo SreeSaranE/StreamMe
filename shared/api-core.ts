@@ -16,10 +16,10 @@ export const PROGRESS_SELECT_COLUMNS =
 
 export const SERIES_SELECT_COLUMNS = 'series_key, poster_url, overview';
 
-export const CACHED_SUBTITLE_META_COLUMNS =
+const CACHED_SUBTITLE_META_COLUMNS =
   'id, drive_file_id, lang, label, provider, provider_sub_id, release_name, created_at';
 
-export const ONLINE_SUBTITLE_ID_PREFIX = 'online:';
+const ONLINE_SUBTITLE_ID_PREFIX = 'online:';
 
 export const SUBTITLE_SEARCH_LANGUAGES: ReadonlyArray<{ code: string; label: string }> = [
   { code: 'en', label: 'EN' },
@@ -111,7 +111,11 @@ export function driveMediaUrl(fileId: string): string {
 }
 
 export function createDriveTokenManager(
-  fetchToken: (force: boolean) => Promise<{ accessToken: string; expiresAt: number }>,
+  fetchToken: (force: boolean) => Promise<{
+    accessToken: string;
+    expiresAt: number;
+    isAdmin?: boolean;
+  }>,
 ) {
   let token: DriveToken | null = null;
   let pending: Promise<DriveToken> | null = null;
@@ -119,6 +123,11 @@ export function createDriveTokenManager(
 
   const isFresh = (t: DriveToken | null): t is DriveToken =>
     Boolean(t && t.expiresAt - Date.now() > 5 * 60_000);
+
+  const toToken = (t: { accessToken: string; expiresAt: number; isAdmin?: boolean }): DriveToken =>
+    typeof t.isAdmin === 'boolean'
+      ? { value: t.accessToken, expiresAt: t.expiresAt, isAdmin: t.isAdmin }
+      : { value: t.accessToken, expiresAt: t.expiresAt };
 
   return {
     async getDriveToken(force = false, failedToken?: string): Promise<DriveToken> {
@@ -129,7 +138,7 @@ export function createDriveTokenManager(
         if (!pendingForced) {
           if (!failedToken || token?.value === failedToken) token = null;
           pendingForced = fetchToken(true)
-            .then((t) => (token = { value: t.accessToken, expiresAt: t.expiresAt }))
+            .then((t) => (token = toToken(t)))
             .finally(() => (pendingForced = null));
         }
         return pendingForced;
@@ -138,7 +147,7 @@ export function createDriveTokenManager(
       if (pendingForced) return pendingForced;
       if (isFresh(token)) return token;
       pending ??= fetchToken(false)
-        .then((t) => (token = { value: t.accessToken, expiresAt: t.expiresAt }))
+        .then((t) => (token = toToken(t)))
         .finally(() => (pending = null));
       return pending;
     },
@@ -150,7 +159,7 @@ export function createDriveTokenManager(
   };
 }
 
-export interface LibraryQueryClient {
+interface LibraryQueryClient {
   from(table: string): {
     select(columns: string): any;
   };
@@ -203,7 +212,7 @@ export async function fetchLibraryData(client: LibraryQueryClient): Promise<Libr
   };
 }
 
-export interface SubtitleQueryClient {
+interface SubtitleQueryClient {
   from(table: string): {
     select(columns: string): any;
     delete(): any;
@@ -241,6 +250,31 @@ export async function fetchCachedSubtitleContent(
     throw error;
   }
   return typeof data?.content === 'string' ? data.content : null;
+}
+
+export async function fetchAllCachedSubtitlesMeta(
+  client: LibraryQueryClient,
+): Promise<Record<string, SubtitleTrack[]>> {
+  let rows: CachedSubtitleRow[];
+  try {
+    rows = await fetchAllRows<CachedSubtitleRow>((from, to) =>
+      client
+        .from('cached_subtitles')
+        .select(CACHED_SUBTITLE_META_COLUMNS)
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: true })
+        .range(from, to),
+    );
+  } catch (error) {
+    if (isMissingTableError(error)) return {};
+    throw error;
+  }
+
+  const grouped: Record<string, SubtitleTrack[]> = {};
+  for (const row of rows) {
+    (grouped[row.drive_file_id] ??= []).push(cachedRowToSubtitleTrack(row));
+  }
+  return grouped;
 }
 
 export async function deleteCachedSubtitleById(

@@ -10,6 +10,7 @@ export type Route =
   | { name: 'search'; query: string }
   | { name: 'watch'; id: string }
   | { name: 'settings' }
+  | { name: 'admin' }
   | { name: 'not-found'; path: string };
 
 type NavigableRoute = Exclude<Route, { name: 'not-found' }>;
@@ -34,6 +35,7 @@ export function parseRoute(pathname: string, search = ''): Route {
   if (normalized === '/mylist') return { name: 'mylist' };
   if (normalized === '/history') return { name: 'history' };
   if (normalized === '/settings') return { name: 'settings' };
+  if (normalized === '/admin') return { name: 'admin' };
   if (normalized === '/search') {
     const params = new URLSearchParams(search);
     return { name: 'search', query: params.get('q') ?? '' };
@@ -80,6 +82,8 @@ export function routePath(route: NavigableRoute): string {
       return '/history';
     case 'settings':
       return '/settings';
+    case 'admin':
+      return '/admin';
     case 'folder':
       return `/folder/${encodeURIComponent(route.folder)}`;
     case 'collection':

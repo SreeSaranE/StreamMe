@@ -35,6 +35,7 @@ interface TracksMenuProps {
   onSearchLangChange: (lang: string) => void;
   onSearchOnline: (lang?: string, query?: string) => void;
   onDownloadOnline: (candidate: OnlineSubtitleCandidate) => void;
+  onSaveOnlineLocal: (track: SubtitleTrack) => void;
   onDeleteOnline: (track: SubtitleTrack) => void;
 }
 
@@ -60,6 +61,7 @@ export function TracksMenu({
   onSearchLangChange,
   onSearchOnline,
   onDownloadOnline,
+  onSaveOnlineLocal,
   onDeleteOnline,
 }: TracksMenuProps) {
   const [customQuery, setCustomQuery] = useState('');
@@ -131,15 +133,26 @@ export function TracksMenu({
                       {selectedSubId === sub.id && <Icon name="check" size={14} />}
                     </button>
                     {isOnline && (
-                      <button
-                        type="button"
-                        className="sub-del"
-                        aria-label={`Remove ${sub.label} subtitle`}
-                        title="Remove cached subtitle"
-                        onClick={() => onDeleteOnline(sub)}
-                      >
-                        <Icon name="x" size={13} />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className="sub-dl"
+                          aria-label={`Download ${sub.label} subtitle`}
+                          title="Download subtitle to device"
+                          onClick={() => onSaveOnlineLocal(sub)}
+                        >
+                          <Icon name="download" size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          className="sub-del"
+                          aria-label={`Remove ${sub.label} subtitle`}
+                          title="Remove cached subtitle"
+                          onClick={() => onDeleteOnline(sub)}
+                        >
+                          <Icon name="x" size={13} />
+                        </button>
+                      </>
                     )}
                   </div>
                 );

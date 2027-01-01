@@ -4,6 +4,7 @@ import {
   createDriveTokenManager,
   deleteCachedSubtitleById,
   extractCachedSubtitleId,
+  fetchAllCachedSubtitlesMeta,
   fetchAllRows,
   fetchCachedSubtitleContent,
   fetchCachedSubtitlesForMovie,
@@ -16,6 +17,7 @@ import {
   SUBTITLE_SEARCH_LANGUAGES,
   type LibraryData,
 } from '../shared/api-core';
+import { buildLocalSubtitleFilename } from '../shared/playback';
 import type {
   AudioTrackOption,
   DriveToken,
@@ -31,6 +33,7 @@ import type {
 export {
   ApiError,
   extractCachedSubtitleId,
+  fetchAllCachedSubtitlesMeta,
   fetchAllRows,
   fetchLibraryData,
   isOnlineSubtitleId,
@@ -85,12 +88,54 @@ export function fetchCachedSubtitles(driveFileId: string): Promise<SubtitleTrack
   return fetchCachedSubtitlesForMovie(supabase, driveFileId);
 }
 
+export function fetchAllCachedSubtitles(): Promise<Record<string, SubtitleTrack[]>> {
+  return fetchAllCachedSubtitlesMeta(supabase);
+}
+
 export function fetchCachedSubtitleText(cacheId: string): Promise<string | null> {
   return fetchCachedSubtitleContent(supabase, cacheId);
 }
 
 export function deleteCachedSubtitle(cacheId: string): Promise<void> {
   return deleteCachedSubtitleById(supabase, cacheId);
+}
+
+async function fetchMovieFileName(driveFileId: string): Promise<string | null> {
+  const { data, error } = await supabase
+    .from('movies')
+    .select('name')
+    .eq('drive_file_id', driveFileId)
+    .maybeSingle();
+  if (error || typeof data?.name !== 'string') return null;
+  return data.name.trim() || null;
+}
+
+export async function saveCachedSubtitleLocally(
+  movie: Pick<Movie, 'drive_file_id' | 'name' | 'title' | 'year'>,
+  track: SubtitleTrack,
+  existingContent?: string | null,
+): Promise<string> {
+  const cacheId = track.cacheId ?? extractCachedSubtitleId(track.id);
+  if (!cacheId) throw new Error('Subtitle is not cached.');
+
+  const [content, driveFileName] = await Promise.all([
+    existingContent ? Promise.resolve(existingContent) : fetchCachedSubtitleText(cacheId),
+    movie.name ? Promise.resolve(movie.name) : fetchMovieFileName(movie.drive_file_id),
+  ]);
+  if (!content) throw new Error('Cached subtitle content is unavailable.');
+
+  const filename = buildLocalSubtitleFilename(movie, track, content, driveFileName);
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.style.display = 'none';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return filename;
 }
 
 export function searchOnlineSubtitles(
@@ -130,7 +175,10 @@ export function autoFetchOnlineSubtitle(
 }
 
 const tokenManager = createDriveTokenManager((force) =>
-  media<{ accessToken: string; expiresAt: number }>('token', force ? { force: true } : undefined),
+  media<{ accessToken: string; expiresAt: number; isAdmin?: boolean }>(
+    'token',
+    force ? { force: true } : undefined,
+  ),
 );
 
 let authAccessToken: string | null = null;
