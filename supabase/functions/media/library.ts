@@ -471,8 +471,8 @@ export function buildTmdbRequest(
 export function pickTmdbMatch(
   results: TmdbMovieResult[],
   year: number | null,
-): { poster_url: string | null; overview: string | null } {
-  if (!results.length) return { poster_url: null, overview: null };
+): { tmdb_id: number | null; poster_url: string | null; overview: string | null } {
+  if (!results.length) return { tmdb_id: null, poster_url: null, overview: null };
 
   const releaseYear = (r: TmdbMovieResult) => {
     const m = /^(\d{4})/.exec(r.release_date ?? r.first_air_date ?? '');
@@ -493,6 +493,7 @@ export function pickTmdbMatch(
   match ??= pool[0] ?? results[0];
 
   return {
+    tmdb_id: Number.isInteger(match.id) && match.id > 0 ? match.id : null,
     poster_url: match.poster_path ? `${TMDB_IMAGE_BASE}${match.poster_path}` : null,
     overview: match.overview?.trim() || null,
   };
@@ -535,6 +536,7 @@ export interface ComparableMovieRow {
   available: boolean;
   poster_url: string | null;
   overview: string | null;
+  tmdb_id?: number | null;
   tmdb_checked: boolean;
   subtitles?: SubtitleTrack[] | null;
   audio_tracks?: AudioTrack[] | null;
@@ -551,6 +553,7 @@ export interface ComparableSeriesRow {
   name: string;
   poster_url: string | null;
   overview: string | null;
+  tmdb_id?: number | null;
   tmdb_checked: boolean;
 }
 
@@ -618,6 +621,7 @@ export function hasMovieChanged(
     Boolean(prev.available) !== Boolean(next.available) ||
     (prev.poster_url ?? null) !== (next.poster_url ?? null) ||
     (prev.overview ?? null) !== (next.overview ?? null) ||
+    (prev.tmdb_id ?? null) !== (next.tmdb_id ?? null) ||
     Boolean(prev.tmdb_checked) !== Boolean(next.tmdb_checked) ||
     prev.kind !== next.kind ||
     (prev.collection_name ?? null) !== (next.collection_name ?? null) ||
@@ -639,6 +643,7 @@ export function hasSeriesChanged(
     prev.name !== next.name ||
     (prev.poster_url ?? null) !== (next.poster_url ?? null) ||
     (prev.overview ?? null) !== (next.overview ?? null) ||
+    (prev.tmdb_id ?? null) !== (next.tmdb_id ?? null) ||
     Boolean(prev.tmdb_checked) !== Boolean(next.tmdb_checked)
   );
 }

@@ -512,3 +512,104 @@ describe('signOut', () => {
     expect(replace).toHaveBeenCalledWith('https://stream.test/');
   });
 });
+
+describe('cached subtitle helpers', () => {
+  it('formats and parses online subtitle IDs and rows', async () => {
+    const {
+      cachedRowToSubtitleTrack,
+      extractCachedSubtitleId,
+      isOnlineSubtitleId,
+    } = await import('../shared/api-core.ts');
+
+    expect(isOnlineSubtitleId('online:uuid-1')).toBe(true);
+    expect(isOnlineSubtitleId('drive-id')).toBe(false);
+    expect(extractCachedSubtitleId('online:uuid-1')).toBe('uuid-1');
+    expect(extractCachedSubtitleId('online:   ')).toBeNull();
+    expect(extractCachedSubtitleId('drive-id')).toBeNull();
+
+    expect(
+      cachedRowToSubtitleTrack({
+        id: 'uuid-1',
+        drive_file_id: 'file-1',
+        lang: 'en',
+        label: 'English',
+        provider: 'subdl',
+        provider_sub_id: '100/f1',
+        release_name: 'Arrival.2016.WEB-DL',
+      }),
+    ).toEqual({
+      id: 'online:uuid-1',
+      cacheId: 'uuid-1',
+      lang: 'en',
+      label: 'English',
+      source: 'online',
+      provider: 'subdl',
+      releaseName: 'Arrival.2016.WEB-DL',
+    });
+  });
+
+  it('fetches cached subtitle metadata, content, deletes rows, and handles missing table', async () => {
+    const {
+      deleteCachedSubtitleById,
+      fetchCachedSubtitleContent,
+      fetchCachedSubtitlesForMovie,
+    } = await import('../shared/api-core.ts');
+
+    const orderMock = vi.fn().mockResolvedValueOnce({
+      data: [
+        {
+          id: 'uuid-1',
+          drive_file_id: 'file-1',
+          lang: 'en',
+          label: 'English',
+          provider: 'subdl',
+          provider_sub_id: '100/f1',
+          release_name: 'Arrival.WEB-DL',
+        },
+      ],
+      error: null,
+    });
+    const maybeSingleMock = vi.fn().mockResolvedValueOnce({
+      data: { content: '1\n00:00:01,000 --> 00:00:02,000\nHi' },
+      error: null,
+    });
+    const deleteEqMock = vi.fn().mockResolvedValueOnce({ error: null });
+
+    const client = {
+      from: vi.fn((table: string) => {
+        expect(table).toBe('cached_subtitles');
+        return {
+          select: vi.fn(() => ({
+            eq: vi.fn(() => ({
+              order: orderMock,
+              maybeSingle: maybeSingleMock,
+            })),
+          })),
+          delete: vi.fn(() => ({ eq: deleteEqMock })),
+        };
+      }),
+    };
+
+    const tracks = await fetchCachedSubtitlesForMovie(client, 'file-1');
+    expect(tracks).toHaveLength(1);
+    expect(tracks[0].id).toBe('online:uuid-1');
+
+    expect(await fetchCachedSubtitleContent(client, 'uuid-1')).toContain('Hi');
+
+    await deleteCachedSubtitleById(client, 'uuid-1');
+    expect(deleteEqMock).toHaveBeenCalledWith('id', 'uuid-1');
+
+    // Missing table before migration should gracefully return [].
+    const missingClient = {
+      from: vi.fn(() => ({
+        select: vi.fn(() => ({
+          eq: vi.fn(() => ({
+            order: vi.fn().mockResolvedValueOnce({ data: null, error: { code: 'PGRST205' } }),
+          })),
+        })),
+        delete: vi.fn(),
+      })),
+    };
+    expect(await fetchCachedSubtitlesForMovie(missingClient, 'file-1')).toEqual([]);
+  });
+});

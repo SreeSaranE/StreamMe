@@ -1,85 +1,69 @@
 import { createClient, FunctionsHttpError } from '@supabase/supabase-js';
+import {
+  ApiError,
+  createDriveTokenManager,
+  deleteCachedSubtitleById,
+  extractCachedSubtitleId,
+  fetchAllRows,
+  fetchCachedSubtitleContent,
+  fetchCachedSubtitlesForMovie,
+  fetchLibraryData,
+  isOnlineSubtitleId,
+  MOVIE_SELECT_COLUMNS,
+  PROGRESS_SELECT_COLUMNS,
+  runStartup,
+  SERIES_SELECT_COLUMNS,
+  SUBTITLE_SEARCH_LANGUAGES,
+  type LibraryData,
+} from '../shared/api-core';
+import type {
+  AudioTrackOption,
+  DriveToken,
+  Movie,
+  OnlineSubtitleCandidate,
+  OnlineSubtitleDownloadResult,
+  OnlineSubtitleSearchResult,
+  Progress,
+  SeriesMeta,
+  SubtitleTrack,
+} from '../shared/types';
+
+export {
+  ApiError,
+  extractCachedSubtitleId,
+  fetchAllRows,
+  fetchLibraryData,
+  isOnlineSubtitleId,
+  MOVIE_SELECT_COLUMNS,
+  PROGRESS_SELECT_COLUMNS,
+  runStartup,
+  SERIES_SELECT_COLUMNS,
+  SUBTITLE_SEARCH_LANGUAGES,
+  type AudioTrackOption,
+  type DriveToken,
+  type LibraryData,
+  type Movie,
+  type OnlineSubtitleCandidate,
+  type OnlineSubtitleDownloadResult,
+  type OnlineSubtitleSearchResult,
+  type Progress,
+  type SeriesMeta,
+  type SubtitleTrack,
+};
 
 export const supabase = createClient(
   import.meta.env.VITE_SUPABASE_URL,
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
 );
 
-export interface SubtitleTrack {
-  id: string;
-  lang: string;
-  label: string;
-}
+type MediaAction =
+  | 'token'
+  | 'sync'
+  | 'subtitles_search'
+  | 'subtitles_download'
+  | 'subtitles_auto';
 
-export interface AudioTrackOption {
-  id: string;
-  lang: string;
-  label: string;
-  mime_type: string;
-  size: number;
-}
-
-export interface Movie {
-  drive_file_id: string;
-  name?: string;
-  title: string;
-  year: number | null;
-  folder: string;
-  mime_type: string;
-  size: number;
-  duration_seconds: number | null;
-  poster_file_id: string | null;
-  poster_mime_type: string | null;
-  poster_url: string | null;
-  overview: string | null;
-  subtitles?: SubtitleTrack[] | null;
-  audio_tracks?: AudioTrackOption[] | null;
-  kind?: 'movie' | 'episode' | null;
-  collection_name?: string | null;
-  series_name?: string | null;
-  season?: number | null;
-  episode?: number | null;
-  episode_title?: string | null;
-  // Hydrated client-side from public.series.
-  series_poster_url?: string | null;
-  series_overview?: string | null;
-  added_at: string;
-  synced_at: string;
-}
-
-export interface SeriesMeta {
-  series_key: string;
-  name?: string;
-  poster_url: string | null;
-  overview: string | null;
-  synced_at?: string;
-}
-
-export interface Progress {
-  drive_file_id: string;
-  position_seconds: number;
-  duration_seconds: number;
-  completed: boolean;
-  updated_at: string;
-}
-
-export const MOVIE_SELECT_COLUMNS =
-  'drive_file_id, title, year, folder, mime_type, size, duration_seconds, poster_file_id, poster_mime_type, poster_url, overview, subtitles, audio_tracks, kind, collection_name, series_name, season, episode, episode_title, added_at, synced_at';
-
-export const PROGRESS_SELECT_COLUMNS =
-  'drive_file_id, position_seconds, duration_seconds, completed, updated_at';
-
-export const SERIES_SELECT_COLUMNS = 'series_key, poster_url, overview';
-
-export class ApiError extends Error {
-  status: number;
-  constructor(message: string, status: number) {
-    super(message);
-    this.status = status;
-  }
-}
-
-async function media<T>(action: 'token' | 'sync', extra?: Record<string, unknown>): Promise<T> {
+async function media<T>(action: MediaAction, extra?: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke('media', {
     body: { action, ...extra },
   });
@@ -91,59 +75,72 @@ async function media<T>(action: 'token' | 'sync', extra?: Record<string, unknown
   return data as T;
 }
 
-const PAGE_SIZE = 1000;
-
-export async function fetchAllRows<T>(
-  fetchPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
-  pageSize = PAGE_SIZE,
-): Promise<T[]> {
-  if (pageSize <= 0) throw new RangeError('pageSize must be positive');
-  const rows: T[] = [];
-  for (let from = 0; ; from += pageSize) {
-    const { data, error } = await fetchPage(from, from + pageSize - 1);
-    if (error) throw error;
-    const page = data ?? [];
-    rows.push(...page);
-    if (page.length < pageSize) break;
-  }
-  return rows;
-}
-
 export const syncLibrary = (options?: { refreshMetadata?: boolean }) =>
   media<{ count: number }>(
     'sync',
     options?.refreshMetadata ? { refreshMetadata: true } : undefined,
   );
 
-let token: { value: string; expiresAt: number } | null = null;
-let pending: Promise<{ value: string; expiresAt: number }> | null = null;
-let pendingForced: Promise<{ value: string; expiresAt: number }> | null = null;
+export function fetchCachedSubtitles(driveFileId: string): Promise<SubtitleTrack[]> {
+  return fetchCachedSubtitlesForMovie(supabase, driveFileId);
+}
+
+export function fetchCachedSubtitleText(cacheId: string): Promise<string | null> {
+  return fetchCachedSubtitleContent(supabase, cacheId);
+}
+
+export function deleteCachedSubtitle(cacheId: string): Promise<void> {
+  return deleteCachedSubtitleById(supabase, cacheId);
+}
+
+export function searchOnlineSubtitles(
+  driveFileId: string,
+  options?: { lang?: string; query?: string },
+): Promise<OnlineSubtitleSearchResult> {
+  return media<OnlineSubtitleSearchResult>('subtitles_search', {
+    driveFileId,
+    lang: options?.lang || 'en',
+    ...(options?.query?.trim() ? { query: options.query.trim() } : {}),
+  });
+}
+
+export function downloadOnlineSubtitle(
+  driveFileId: string,
+  candidate: OnlineSubtitleCandidate,
+): Promise<OnlineSubtitleDownloadResult> {
+  return media<OnlineSubtitleDownloadResult>('subtitles_download', {
+    driveFileId,
+    provider: candidate.provider,
+    providerSubId: candidate.providerSubId,
+    downloadUrl: candidate.downloadUrl,
+    lang: candidate.lang,
+    hi: candidate.hi,
+    releaseName: candidate.releaseName,
+  });
+}
+
+export function autoFetchOnlineSubtitle(
+  driveFileId: string,
+  lang = 'en',
+): Promise<OnlineSubtitleDownloadResult> {
+  return media<OnlineSubtitleDownloadResult>('subtitles_auto', {
+    driveFileId,
+    lang,
+  });
+}
+
+const tokenManager = createDriveTokenManager((force) =>
+  media<{ accessToken: string; expiresAt: number }>('token', force ? { force: true } : undefined),
+);
+
 let authAccessToken: string | null = null;
 
 export function setAuthToken(accessToken: string | null) {
   authAccessToken = accessToken;
 }
 
-export async function getDriveToken(force = false, failedToken?: string) {
-  if (force) {
-    if (failedToken && token && token.value !== failedToken && token.expiresAt - Date.now() > 5 * 60_000) {
-      return token;
-    }
-    if (!pendingForced) {
-      if (!failedToken || token?.value === failedToken) token = null;
-      pendingForced = media<{ accessToken: string; expiresAt: number }>('token', { force: true })
-        .then((t) => (token = { value: t.accessToken, expiresAt: t.expiresAt }))
-        .finally(() => (pendingForced = null));
-    }
-    return pendingForced;
-  }
-
-  if (pendingForced) return pendingForced;
-  if (token && token.expiresAt - Date.now() > 5 * 60_000) return token;
-  pending ??= media<{ accessToken: string; expiresAt: number }>('token')
-    .then((t) => (token = { value: t.accessToken, expiresAt: t.expiresAt }))
-    .finally(() => (pending = null));
-  return pending;
+export function getDriveToken(force = false, failedToken?: string) {
+  return tokenManager.getDriveToken(force, failedToken);
 }
 
 let streamingPromise: Promise<void> | null = null;
@@ -200,25 +197,6 @@ export function startStreaming(): Promise<void> {
   return run;
 }
 
-export async function runStartup<T>(steps: {
-  getDriveToken: () => Promise<unknown>;
-  startStreaming: () => Promise<void>;
-  fetchLibrary: () => Promise<T>;
-}): Promise<T> {
-  const tokenP = steps.getDriveToken();
-  const streamP = steps.startStreaming();
-  const libraryP = steps.fetchLibrary();
-
-  // Attach no-op handlers so early rejections never surface as unhandledrejection
-  // while preserving deterministic error priority (auth -> streaming -> library).
-  streamP.catch(() => {});
-  libraryP.catch(() => {});
-
-  await tokenP;
-  await streamP;
-  return await libraryP;
-}
-
 export async function saveProgress(
   row: Progress,
   options?: { keepalive?: boolean },
@@ -259,9 +237,7 @@ export async function saveProgress(
 }
 
 export async function signOut() {
-  token = null;
-  pending = null;
-  pendingForced = null;
+  tokenManager.clear();
   authAccessToken = null;
   navigator.serviceWorker?.controller?.postMessage({ type: 'forget-token' });
   await supabase.auth.signOut();

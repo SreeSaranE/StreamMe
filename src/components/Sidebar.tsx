@@ -1,3 +1,4 @@
+import { resolveFolderIcon } from '../../shared/folder-icons.ts';
 import { Link, routePath, type Route } from '../router.tsx';
 import { Icon } from './Icons.tsx';
 
@@ -106,7 +107,7 @@ export default function Sidebar({
                     title={name}
                     onClick={onCloseMobile}
                   >
-                    <Icon name="folder" size={17} />
+                    <Icon name={resolveFolderIcon(name)} size={17} />
                     <span className="nav-label">{name}</span>
                   </Link>
                 );

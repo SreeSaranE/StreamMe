@@ -247,6 +247,16 @@ export default function Player({
     [stage, subtitles],
   );
 
+  const handleDownloadOnlineSubtitle = useCallback(
+    async (candidate: Parameters<typeof subtitles.downloadOnline>[0]) => {
+      const ok = await subtitles.downloadOnline(candidate);
+      if (ok) {
+        stage.setTracksMenuOpen(false);
+      }
+    },
+    [stage, subtitles],
+  );
+
   const handleClose = useCallback(() => {
     progress.save();
     onClose();
@@ -527,6 +537,14 @@ export default function Player({
           hasNonDefaultAudio={audio.hasNonDefaultAudio}
           tracksMenuOpen={stage.tracksMenuOpen}
           speedMenuOpen={stage.speedMenuOpen}
+          searchLang={subtitles.searchLang}
+          searchingSubtitles={subtitles.searching}
+          autoFetchingSubtitles={subtitles.autoFetching}
+          downloadingSubId={subtitles.downloadingSubId}
+          onlineCandidates={subtitles.onlineCandidates}
+          onlineConfigured={subtitles.onlineConfigured}
+          onlineSearched={subtitles.onlineSearched}
+          onlineError={subtitles.onlineError}
           onInteract={stage.scheduleHide}
           onScrubStart={() => {
             stage.setIsScrubbing(true);
@@ -542,9 +560,12 @@ export default function Player({
             stage.setSpeedMenuOpen(false);
             stage.setTracksMenuOpen((o) => !o);
           }}
-          onToggleCc={subtitles.toggleCc}
           onSelectAudio={handleSelectAudio}
           onSelectSubtitle={handleSelectSubtitle}
+          onSearchLangChange={subtitles.setSearchLang}
+          onSearchOnline={(lang, query) => void subtitles.searchOnline(lang, query)}
+          onDownloadOnline={(candidate) => void handleDownloadOnlineSubtitle(candidate)}
+          onDeleteOnline={(track) => void subtitles.deleteOnline(track)}
           onToggleSpeedMenu={() => {
             stage.setTracksMenuOpen(false);
             stage.setSpeedMenuOpen((o) => !o);
