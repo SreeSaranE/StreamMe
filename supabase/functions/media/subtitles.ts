@@ -47,17 +47,17 @@ export interface OnlineSubtitleCandidate {
   downloadCount: number;
 }
 
-export interface SubtitleProviderRequest {
+interface SubtitleProviderRequest {
   url: string;
   headers: Record<string, string>;
 }
 
-export interface SubtitlePostRequest extends SubtitleProviderRequest {
+interface SubtitlePostRequest extends SubtitleProviderRequest {
   method: 'POST';
   body: string;
 }
 
-export interface PreferredEpisode {
+interface PreferredEpisode {
   season?: number | null;
   episode?: number | null;
 }
@@ -183,7 +183,7 @@ export function formatOnlineSubtitleLabel(lang: string, hi = false): string {
   return hi ? `${base} (HI)` : base;
 }
 
-export function toSubdlLanguageParam(lang: string | null | undefined): string {
+function toSubdlLanguageParam(lang: string | null | undefined): string {
   return normalizeSubtitleLang(lang, 'en').toUpperCase();
 }
 

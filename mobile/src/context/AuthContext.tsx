@@ -11,7 +11,6 @@ interface AuthContextValue {
   authError: string;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
-  clearAuthError: () => void;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -93,11 +92,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setSession(null);
   }, []);
 
-  const clearAuthError = useCallback(() => setAuthError(''), []);
-
   const value = useMemo<AuthContextValue>(
-    () => ({ session, signingIn, authError, signInWithGoogle, signOut, clearAuthError }),
-    [session, signingIn, authError, signInWithGoogle, signOut, clearAuthError],
+    () => ({ session, signingIn, authError, signInWithGoogle, signOut }),
+    [session, signingIn, authError, signInWithGoogle, signOut],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

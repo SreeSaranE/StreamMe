@@ -62,7 +62,6 @@ interface DownloadsContextValue {
   getDownload: (driveFileId: string) => DownloadRecord | undefined;
   getCompletedDownload: (driveFileId: string) => DownloadRecord | undefined;
   openDownloadModal: (movie: Movie) => void;
-  startDownload: (movie: Movie, selection: DownloadSelection) => void;
   pauseDownload: (driveFileId: string) => Promise<void>;
   resumeDownload: (driveFileId: string) => void;
   cancelDownload: (driveFileId: string) => Promise<void>;
@@ -937,7 +936,6 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       getDownload,
       getCompletedDownload,
       openDownloadModal,
-      startDownload,
       pauseDownload,
       resumeDownload,
       cancelDownload,
@@ -955,7 +953,6 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       getDownload,
       getCompletedDownload,
       openDownloadModal,
-      startDownload,
       pauseDownload,
       resumeDownload,
       cancelDownload,

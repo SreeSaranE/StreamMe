@@ -136,7 +136,7 @@ interface CollectionCardProps {
   onFavoriteGroup?: (movies: Movie[]) => void;
 }
 
-export function CollectionCard({ item, liked, width, onFavoriteGroup }: CollectionCardProps) {
+function CollectionCard({ item, liked, width, onFavoriteGroup }: CollectionCardProps) {
   const { colors } = usePreferences();
   const count = item.movies.length;
   const countLabel = `${count} movie${count === 1 ? '' : 's'}`;
@@ -197,7 +197,7 @@ interface SeriesCardProps {
   onFavoriteGroup?: (movies: Movie[]) => void;
 }
 
-export function SeriesCard({ item, liked, width, onFavoriteGroup }: SeriesCardProps) {
+function SeriesCard({ item, liked, width, onFavoriteGroup }: SeriesCardProps) {
   const { colors } = usePreferences();
   const regularSeasons = item.seasons.filter((s) => s !== EXTRA_SEASON).length;
   const extraCount = item.episodes.filter(isExtraEpisode).length;
@@ -279,7 +279,7 @@ interface BrowseCardProps {
   onFavoriteGroup?: (movies: Movie[]) => void;
 }
 
-export function BrowseCard({
+function BrowseCard({
   item,
   progress,
   favorites,

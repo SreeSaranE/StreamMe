@@ -93,11 +93,6 @@ export function useMobileSubtitles({
   const [onlineSearched, setOnlineSearched] = useState(false);
   const [onlineError, setOnlineError] = useState('');
 
-  const activeSub = useMemo(
-    () => availableSubtitles.find((s) => s.id === selectedSubId) ?? null,
-    [availableSubtitles, selectedSubId],
-  );
-
   // Reset per-movie subtitle state when switching videos.
   useEffect(() => {
     if (prevMovieIdRef.current === movie.drive_file_id) return;
@@ -366,7 +361,6 @@ export function useMobileSubtitles({
     availableSubtitles,
     selectedSubId,
     cues,
-    activeSub,
     selectSubtitle,
     searchLang,
     setSearchLang,
