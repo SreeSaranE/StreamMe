@@ -1,5 +1,12 @@
 import { hydrateSeriesMetadata } from './catalog';
-import type { DriveToken, Movie, Progress, SeriesMeta } from './types';
+import type {
+  CachedSubtitleRow,
+  DriveToken,
+  Movie,
+  Progress,
+  SeriesMeta,
+  SubtitleTrack,
+} from './types';
 
 export const MOVIE_SELECT_COLUMNS =
   'drive_file_id, title, year, folder, mime_type, size, duration_seconds, poster_file_id, poster_mime_type, poster_url, overview, subtitles, audio_tracks, kind, collection_name, series_name, season, episode, episode_title, added_at, synced_at';
@@ -8,6 +15,51 @@ export const PROGRESS_SELECT_COLUMNS =
   'drive_file_id, position_seconds, duration_seconds, completed, updated_at';
 
 export const SERIES_SELECT_COLUMNS = 'series_key, poster_url, overview';
+
+export const CACHED_SUBTITLE_META_COLUMNS =
+  'id, drive_file_id, lang, label, provider, provider_sub_id, release_name, created_at';
+
+export const ONLINE_SUBTITLE_ID_PREFIX = 'online:';
+
+export const SUBTITLE_SEARCH_LANGUAGES: ReadonlyArray<{ code: string; label: string }> = [
+  { code: 'en', label: 'EN' },
+  { code: 'hi', label: 'HI' },
+  { code: 'ta', label: 'TA' },
+  { code: 'te', label: 'TE' },
+  { code: 'ml', label: 'ML' },
+  { code: 'es', label: 'ES' },
+  { code: 'fr', label: 'FR' },
+  { code: 'ja', label: 'JA' },
+  { code: 'ko', label: 'KO' },
+];
+
+export function isOnlineSubtitleId(id: string | null | undefined): boolean {
+  return typeof id === 'string' && id.startsWith(ONLINE_SUBTITLE_ID_PREFIX);
+}
+
+export function extractCachedSubtitleId(trackId: string): string | null {
+  if (!isOnlineSubtitleId(trackId)) return null;
+  const raw = trackId.slice(ONLINE_SUBTITLE_ID_PREFIX.length).trim();
+  return raw || null;
+}
+
+export function cachedRowToSubtitleTrack(row: CachedSubtitleRow): SubtitleTrack {
+  return {
+    id: `${ONLINE_SUBTITLE_ID_PREFIX}${row.id}`,
+    cacheId: row.id,
+    lang: row.lang,
+    label: row.label,
+    source: 'online',
+    provider: row.provider,
+    releaseName: row.release_name ?? null,
+  };
+}
+
+function isMissingTableError(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  return code === '42P01' || code === 'PGRST205';
+}
 
 export class ApiError extends Error {
   status: number;
@@ -149,4 +201,54 @@ export async function fetchLibraryData(client: LibraryQueryClient): Promise<Libr
     progress: Object.fromEntries(progressRows.map((r) => [r.drive_file_id, r])),
     favorites: new Set(favoriteRows.map((r) => r.drive_file_id)),
   };
+}
+
+export interface SubtitleQueryClient {
+  from(table: string): {
+    select(columns: string): any;
+    delete(): any;
+  };
+}
+
+export async function fetchCachedSubtitlesForMovie(
+  client: SubtitleQueryClient,
+  driveFileId: string,
+): Promise<SubtitleTrack[]> {
+  const { data, error } = await client
+    .from('cached_subtitles')
+    .select(CACHED_SUBTITLE_META_COLUMNS)
+    .eq('drive_file_id', driveFileId)
+    .order('created_at', { ascending: false });
+  if (error) {
+    if (isMissingTableError(error)) return [];
+    throw error;
+  }
+  const rows = (data ?? []) as CachedSubtitleRow[];
+  return rows.map(cachedRowToSubtitleTrack);
+}
+
+export async function fetchCachedSubtitleContent(
+  client: SubtitleQueryClient,
+  cacheId: string,
+): Promise<string | null> {
+  const { data, error } = await client
+    .from('cached_subtitles')
+    .select('content')
+    .eq('id', cacheId)
+    .maybeSingle();
+  if (error) {
+    if (isMissingTableError(error)) return null;
+    throw error;
+  }
+  return typeof data?.content === 'string' ? data.content : null;
+}
+
+export async function deleteCachedSubtitleById(
+  client: SubtitleQueryClient,
+  cacheId: string,
+): Promise<void> {
+  const { error } = await client.from('cached_subtitles').delete().eq('id', cacheId);
+  if (error) {
+    throw error;
+  }
 }

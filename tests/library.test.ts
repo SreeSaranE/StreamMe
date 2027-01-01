@@ -284,13 +284,14 @@ describe('tmdb helpers', () => {
       2017,
     );
     expect(match).toEqual({
+      tmdb_id: 2,
       poster_url: `${TMDB_IMAGE_BASE}/dark.jpg`,
       overview: 'Windens.',
     });
   });
 
   it('picks best TMDB match with poster and year preference', () => {
-    expect(pickTmdbMatch([], 2016)).toEqual({ poster_url: null, overview: null });
+    expect(pickTmdbMatch([], 2016)).toEqual({ tmdb_id: null, poster_url: null, overview: null });
 
     const exact = pickTmdbMatch(
       [
@@ -301,6 +302,7 @@ describe('tmdb helpers', () => {
       2016,
     );
     expect(exact).toEqual({
+      tmdb_id: 3,
       poster_url: `${TMDB_IMAGE_BASE}/arrival.jpg`,
       overview: 'First contact.',
     });
@@ -313,6 +315,7 @@ describe('tmdb helpers', () => {
       2016,
     );
     expect(near).toEqual({
+      tmdb_id: 11,
       poster_url: `${TMDB_IMAGE_BASE}/close.jpg`,
       overview: 'Close year',
     });
@@ -325,6 +328,7 @@ describe('tmdb helpers', () => {
       null,
     );
     expect(fallback).toEqual({
+      tmdb_id: 21,
       poster_url: `${TMDB_IMAGE_BASE}/art.jpg`,
       overview: 'Has art',
     });
@@ -904,6 +908,7 @@ describe('sync diff helpers', () => {
     expect(hasMovieChanged({ ...baseMovie, available: false }, baseMovie)).toBe(true);
     expect(hasMovieChanged(baseMovie, { ...baseMovie, poster_url: 'https://img/new.jpg' })).toBe(true);
     expect(hasMovieChanged(baseMovie, { ...baseMovie, overview: 'Updated.' })).toBe(true);
+    expect(hasMovieChanged(baseMovie, { ...baseMovie, tmdb_id: 329865 })).toBe(true);
     expect(
       hasMovieChanged(baseMovie, {
         ...baseMovie,
@@ -925,6 +930,7 @@ describe('sync diff helpers', () => {
     expect(hasSeriesChanged(series, { ...series })).toBe(false);
     expect(hasSeriesChanged(series, { ...series, poster_url: 'https://img/new.jpg' })).toBe(true);
     expect(hasSeriesChanged(series, { ...series, overview: 'New.' })).toBe(true);
+    expect(hasSeriesChanged(series, { ...series, tmdb_id: 12345 })).toBe(true);
     expect(hasSeriesChanged(series, { ...series, tmdb_checked: false })).toBe(true);
 
     expect(

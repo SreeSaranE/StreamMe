@@ -1,7 +1,50 @@
+export type SubtitleProvider = 'subdl' | 'opensubtitles';
+
 export interface SubtitleTrack {
   id: string;
   lang: string;
   label: string;
+  source?: 'drive' | 'online';
+  provider?: SubtitleProvider;
+  releaseName?: string | null;
+  cacheId?: string;
+}
+
+export interface OnlineSubtitleCandidate {
+  provider: SubtitleProvider;
+  providerSubId: string;
+  lang: string;
+  label: string;
+  releaseName: string;
+  hi: boolean;
+  format: 'srt' | 'vtt' | 'zip';
+  downloadUrl: string | null;
+  season: number | null;
+  episode: number | null;
+  downloadCount: number;
+}
+
+export interface CachedSubtitleRow {
+  id: string;
+  drive_file_id: string;
+  lang: string;
+  label: string;
+  provider: SubtitleProvider;
+  provider_sub_id: string;
+  release_name: string | null;
+  created_at?: string;
+}
+
+export interface OnlineSubtitleSearchResult {
+  configured: boolean;
+  candidates: OnlineSubtitleCandidate[];
+}
+
+export interface OnlineSubtitleDownloadResult {
+  track: SubtitleTrack | null;
+  content: string | null;
+  cached?: boolean;
+  configured?: boolean;
 }
 
 export interface AudioTrackOption {
