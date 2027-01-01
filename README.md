@@ -93,7 +93,7 @@ You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accoun
 1. Create a project at <https://supabase.com>.
 2. **Authentication → Sign In / Providers**: enable **Google** with the client ID and secret
    from step 1.5. **Disable the Email provider.**
-3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, `supabase/migrations/20261226000000_tmdb_metadata.sql`, `supabase/migrations/20261226000001_user_limit_5.sql`, `supabase/migrations/20261226000002_multi_tracks.sql`, `supabase/migrations/20261226000003_franchises_and_series.sql`, `supabase/migrations/20261230000000_normalize_series.sql`, `supabase/migrations/20261230000001_movies_available_index.sql`, then `supabase/migrations/20261230000002_drop_subtitle_file_id.sql`.
+3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, `supabase/migrations/20261226000000_tmdb_metadata.sql`, `supabase/migrations/20261226000001_user_limit_5.sql`, `supabase/migrations/20261226000002_multi_tracks.sql`, `supabase/migrations/20261226000003_franchises_and_series.sql`, `supabase/migrations/20261230000000_normalize_series.sql`, `supabase/migrations/20261230000001_movies_available_index.sql`, `supabase/migrations/20261230000002_drop_subtitle_file_id.sql`, then `supabase/migrations/20270101000000_online_subtitles.sql`.
 4. In the SQL editor, add up to 5 people (lowercase Google addresses):
 
    ```sql
@@ -116,7 +116,10 @@ You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accoun
    | `GOOGLE_SERVICE_ACCOUNT` | the whole contents of the JSON key file |
    | `ALLOWED_ORIGIN` | your site URL(s), comma separated, no trailing slash |
    | `DRIVE_FOLDER_ID` | optional: the last part of the folder's URL. Needed only if several folders are named `media`. |
-   | `TMDB_TOKEN` | optional: TMDB Read Access Token (or API key) to auto-fetch movie posters and descriptions during sync. |
+   | `TMDB_TOKEN` | optional: TMDB Read Access Token (or API key) to auto-fetch movie posters, descriptions, and TMDB IDs during sync. |
+   | `SUBDL_API_KEY` | optional: SubDL API key (free tier: 2,000 searches/day, 50 downloads/day) for auto-fetching and searching online subtitles. |
+   | `OPENSUBTITLES_API_KEY` | optional: OpenSubtitles REST API v1 key used as a fallback subtitle provider. |
+   | `OPENSUBTITLES_USERNAME` / `OPENSUBTITLES_PASSWORD` | optional: OpenSubtitles free account credentials to increase the fallback daily limit from 10 to 20 downloads/day. |
 
 ### 3. Run locally
 
@@ -174,7 +177,7 @@ An isolated Expo SDK 58 app lives in `mobile/` and shares pure TypeScript types,
 - Settings (`/settings`) is the single place for theme (`Light` / `Dark` / `System`), playback defaults (resume, auto-play next, auto-subtitles, subtitle size, skip interval, default speed), Drive sync (manual and auto-sync interval), and **Sign out**.
 - Player shortcuts: `Space`/`K` (play/pause), `←`/`→` (skip by your configured interval), `M` (mute), `C` (subtitles), `F` (fullscreen), `Esc` (back).
 - Poster: auto-fetched from TMDB when `TMDB_TOKEN` is set (and descriptions too). A sidecar image with the same name, such as `Arrival (2016).jpg` beside `Arrival (2016).mp4`, overrides TMDB.
-- Subtitles: add one or more sidecar files next to the video, such as `Arrival (2016).en.srt`, `Arrival (2016).en.sdh.srt`, or `Arrival (2016).hi.srt` (`.vtt` also works).
+- Subtitles: add one or more sidecar files next to the video, such as `Arrival (2016).en.srt`, `Arrival (2016).en.sdh.srt`, or `Arrival (2016).hi.srt` (`.vtt` also works). When no sidecar exists and `SUBDL_API_KEY` (or `OPENSUBTITLES_API_KEY`) is configured, the player auto-fetches English subtitles on play (cached in Supabase Postgres for all users) and lets you search/download/remove other languages or releases from the **CC** menu.
 - Audio tracks: put alternate language audio sidecars next to the video, such as `Arrival (2016).hi.m4a` (`.aac`, `.mp3`, `.ogg`, `.opus` also work). Works across Chrome, Firefox, Edge, and Safari; embedded multi-audio inside an MP4 is also selectable natively in Safari.
 - Your position is saved every 10 seconds and when you pause, seek or leave.
 - Font & weights are configured in one file: `src/typography.ts` (automatically injected into `index.html` and CSS variables).
