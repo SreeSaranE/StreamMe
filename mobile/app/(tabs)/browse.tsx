@@ -8,6 +8,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
+import { getFolderIconName } from '@/lib/folderIcons';
 import { encodeParam } from '@/lib/navigation';
 
 export default function BrowseScreen() {
@@ -82,7 +83,7 @@ export default function BrowseScreen() {
                 ]}
               >
                 <View style={styles.rowLeft}>
-                  <Ionicons name="folder-outline" size={18} color={colors.muted} />
+                  <Ionicons name={getFolderIconName(folder)} size={18} color={colors.muted} />
                   <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={1}>
                     {folder}
                   </Text>

@@ -1,11 +1,12 @@
 import type { ReactNode } from 'react';
+import type { FolderIconKey } from '../../shared/folder-icons.ts';
 
 type IconName =
+  | FolderIconKey
   | 'home'
   | 'heart'
   | 'heartFill'
   | 'clock'
-  | 'folder'
   | 'refresh'
   | 'search'
   | 'x'
@@ -48,6 +49,123 @@ const PATHS: Record<IconName, ReactNode> = {
     </>
   ),
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />,
+  movies: (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M7 4v16M17 4v16M3 8h4M3 16h4M17 8h4M17 16h4M3 12h18" />
+    </>
+  ),
+  hollywood: (
+    <path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9Z" />
+  ),
+  regional: (
+    <>
+      <path d="M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v1a2 2 0 0 0 0 4v1a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-1a2 2 0 0 0 0-4Z" />
+      <path d="M9 7v10" strokeDasharray="2 2" />
+    </>
+  ),
+  series: (
+    <>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="m8 3 4 4 4-4" />
+    </>
+  ),
+  anime: (
+    <>
+      <path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9Z" />
+      <path d="M19 16v4M17 18h4" />
+    </>
+  ),
+  animated: (
+    <>
+      <path d="M12 3a9 9 0 1 0 0 18h1.5a2 2 0 0 0 1.4-3.4 1.5 1.5 0 0 1 1.1-2.6h2A3 3 0 0 0 21 12 9 9 0 0 0 12 3Z" />
+      <circle cx="8" cy="10" r="1" />
+      <circle cx="12" cy="7.5" r="1" />
+      <circle cx="16" cy="10" r="1" />
+    </>
+  ),
+  cartoon: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M8.5 14.5a4 4 0 0 0 7 0" />
+      <circle cx="9" cy="10" r="0.8" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="10" r="0.8" fill="currentColor" stroke="none" />
+    </>
+  ),
+  music: (
+    <>
+      <path d="M9 18V6l11-2v12" />
+      <circle cx="6.5" cy="18" r="2.5" />
+      <circle cx="17.5" cy="16" r="2.5" />
+    </>
+  ),
+  musicVideo: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <circle cx="12" cy="12" r="2.5" />
+      <path d="M12 3a9 9 0 0 1 6.4 2.6" />
+    </>
+  ),
+  documentary: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M3 12h18" />
+      <ellipse cx="12" cy="12" rx="4" ry="9" />
+    </>
+  ),
+  comedy: (
+    <>
+      <rect x="9" y="3" width="6" height="10" rx="3" />
+      <path d="M5 11a7 7 0 0 0 14 0M12 18v3M8 21h8" />
+    </>
+  ),
+  sports: (
+    <>
+      <path d="M8 4h8v5a4 4 0 0 1-8 0Z" />
+      <path d="M8 6H5v2a3 3 0 0 0 3 3M16 6h3v2a3 3 0 0 1-3 3M12 13v5M8 20h8M10 18h4" />
+    </>
+  ),
+  gaming: (
+    <>
+      <rect x="3" y="8" width="18" height="10" rx="4" />
+      <path d="M7 13h4M9 11v4" />
+      <circle cx="15.5" cy="12" r="0.8" fill="currentColor" stroke="none" />
+      <circle cx="17.5" cy="14" r="0.8" fill="currentColor" stroke="none" />
+    </>
+  ),
+  education: (
+    <>
+      <path d="m2 9 10-4 10 4-10 4Z" />
+      <path d="M6 11v5a6 6 0 0 0 12 0v-5M22 9v5" />
+    </>
+  ),
+  horror: (
+    <>
+      <path d="M6 14a6 6 0 1 1 12 0v3a2 2 0 0 1-2 2h-1v2H9v-2H8a2 2 0 0 1-2-2Z" />
+      <circle cx="9.5" cy="13" r="1" />
+      <circle cx="14.5" cy="13" r="1" />
+    </>
+  ),
+  scifi: (
+    <>
+      <circle cx="12" cy="12" r="5" />
+      <ellipse cx="12" cy="12" rx="10" ry="3.5" transform="rotate(-22 12 12)" />
+    </>
+  ),
+  clips: (
+    <>
+      <rect x="3" y="7" width="13" height="10" rx="2" />
+      <path d="m16 10 5-3v10l-5-3Z" />
+    </>
+  ),
+  family: (
+    <>
+      <circle cx="9" cy="8" r="3" />
+      <path d="M3 20v-1a5 5 0 0 1 10 0v1" />
+      <circle cx="17" cy="9" r="2.2" />
+      <path d="M16 14.5a4 4 0 0 1 5 3.8V20" />
+    </>
+  ),
   refresh: (
     <>
       <path d="M21 12a9 9 0 1 1-2.64-6.36" />

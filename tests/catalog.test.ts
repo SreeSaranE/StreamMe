@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { resolveFolderIcon } from '../shared/folder-icons.ts';
 import { posterSrc, type Movie, type Progress, type SeriesMeta } from '../src/api.ts';
 import {
   filterAndSortBrowseItems,
@@ -487,5 +488,40 @@ describe('catalog helpers', () => {
       expect(noSeason.seasons[0].label).toBe('');
       expect(noSeason.seasons[0].episodes.map((r) => r.id)).toEqual(['n-1', 'n-2']);
     }
+  });
+
+  it('resolves default folder icons for known library and common folder names', () => {
+    expect(resolveFolderIcon('Animated')).toBe('animated');
+    expect(resolveFolderIcon('Anime')).toBe('anime');
+    expect(resolveFolderIcon('Cartoon')).toBe('cartoon');
+    expect(resolveFolderIcon('Hollywood')).toBe('hollywood');
+    expect(resolveFolderIcon('Kollywood')).toBe('regional');
+    expect(resolveFolderIcon('Series')).toBe('series');
+
+    expect(resolveFolderIcon('Music')).toBe('music');
+    expect(resolveFolderIcon('Music Vid')).toBe('musicVideo');
+    expect(resolveFolderIcon('Music Videos')).toBe('musicVideo');
+    expect(resolveFolderIcon('Movies')).toBe('movies');
+    expect(resolveFolderIcon('Documentaries')).toBe('documentary');
+    expect(resolveFolderIcon('Stand-up')).toBe('comedy');
+    expect(resolveFolderIcon('Podcasts')).toBe('comedy');
+    expect(resolveFolderIcon('Sports')).toBe('sports');
+    expect(resolveFolderIcon('Gaming')).toBe('gaming');
+    expect(resolveFolderIcon('Tutorials')).toBe('education');
+    expect(resolveFolderIcon('Horror')).toBe('horror');
+    expect(resolveFolderIcon('Sci-Fi')).toBe('scifi');
+    expect(resolveFolderIcon('Shorts')).toBe('clips');
+    expect(resolveFolderIcon('Family')).toBe('family');
+
+    expect(resolveFolderIcon('Music_Videos')).toBe('musicVideo');
+    expect(resolveFolderIcon('Music Videos 4K')).toBe('musicVideo');
+    expect(resolveFolderIcon('Hollywood (4K)')).toBe('hollywood');
+    expect(resolveFolderIcon('Anime Series')).toBe('anime');
+    expect(resolveFolderIcon('Animated Movies')).toBe('animated');
+    expect(resolveFolderIcon('Tamil Movies')).toBe('regional');
+    expect(resolveFolderIcon('Web-Series')).toBe('series');
+
+    expect(resolveFolderIcon('Random Stuff')).toBe('folder');
+    expect(resolveFolderIcon('   ')).toBe('folder');
   });
 });
