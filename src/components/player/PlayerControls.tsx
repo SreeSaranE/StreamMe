@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Movie, SubtitleTrack } from '../../api.ts';
+import type { Movie, OnlineSubtitleCandidate, SubtitleTrack } from '../../api.ts';
 import { computeScrubPosition, formatTime } from '../../playback.ts';
 import type { PlaybackSpeed } from '../../preferences.ts';
 import { Icon } from '../Icons.tsx';
@@ -27,6 +27,14 @@ interface PlayerControlsProps {
   hasNonDefaultAudio: boolean;
   tracksMenuOpen: boolean;
   speedMenuOpen: boolean;
+  searchLang: string;
+  searchingSubtitles: boolean;
+  autoFetchingSubtitles: boolean;
+  downloadingSubId: string | null;
+  onlineCandidates: OnlineSubtitleCandidate[];
+  onlineConfigured: boolean | null;
+  onlineSearched: boolean;
+  onlineError: string;
   onInteract: () => void;
   onScrubStart: () => void;
   onSeekTo: (time: number) => void;
@@ -36,9 +44,12 @@ interface PlayerControlsProps {
   onToggleMute: () => void;
   onVolumeChange: (volume: number) => void;
   onToggleTracksMenu: () => void;
-  onToggleCc: () => void;
   onSelectAudio: (choice: AudioChoice) => void;
   onSelectSubtitle: (id: string | null) => void;
+  onSearchLangChange: (lang: string) => void;
+  onSearchOnline: (lang?: string, query?: string) => void;
+  onDownloadOnline: (candidate: OnlineSubtitleCandidate) => void;
+  onDeleteOnline: (track: SubtitleTrack) => void;
   onToggleSpeedMenu: () => void;
   onSpeedChange: (speed: PlaybackSpeed) => void;
   onToggleFullscreen: () => void;
@@ -65,6 +76,14 @@ export function PlayerControls({
   hasNonDefaultAudio,
   tracksMenuOpen,
   speedMenuOpen,
+  searchLang,
+  searchingSubtitles,
+  autoFetchingSubtitles,
+  downloadingSubId,
+  onlineCandidates,
+  onlineConfigured,
+  onlineSearched,
+  onlineError,
   onInteract,
   onScrubStart,
   onSeekTo,
@@ -74,9 +93,12 @@ export function PlayerControls({
   onToggleMute,
   onVolumeChange,
   onToggleTracksMenu,
-  onToggleCc,
   onSelectAudio,
   onSelectSubtitle,
+  onSearchLangChange,
+  onSearchOnline,
+  onDownloadOnline,
+  onDeleteOnline,
   onToggleSpeedMenu,
   onSpeedChange,
   onToggleFullscreen,
@@ -215,16 +237,28 @@ export function PlayerControls({
 
         <div className="ctrl-grp">
           <TracksMenu
+            movieId={movieId}
             availableSubtitles={availableSubtitles}
             audioChoices={audioChoices}
             selectedSubId={selectedSubId}
             selectedAudioKey={selectedAudioKey}
             hasNonDefaultAudio={hasNonDefaultAudio}
             menuOpen={tracksMenuOpen}
+            searchLang={searchLang}
+            searchingSubtitles={searchingSubtitles}
+            autoFetchingSubtitles={autoFetchingSubtitles}
+            downloadingSubId={downloadingSubId}
+            onlineCandidates={onlineCandidates}
+            onlineConfigured={onlineConfigured}
+            onlineSearched={onlineSearched}
+            onlineError={onlineError}
             onToggleMenu={onToggleTracksMenu}
-            onToggleCc={onToggleCc}
             onSelectAudio={onSelectAudio}
             onSelectSubtitle={onSelectSubtitle}
+            onSearchLangChange={onSearchLangChange}
+            onSearchOnline={onSearchOnline}
+            onDownloadOnline={onDownloadOnline}
+            onDeleteOnline={onDeleteOnline}
           />
           <div className="speed-wrap">
             <button

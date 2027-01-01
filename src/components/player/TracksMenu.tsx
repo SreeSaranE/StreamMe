@@ -1,51 +1,73 @@
-import type { SubtitleTrack } from '../../api.ts';
+import { useEffect, useState } from 'react';
+import {
+  SUBTITLE_SEARCH_LANGUAGES,
+  type OnlineSubtitleCandidate,
+  type SubtitleTrack,
+} from '../../api.ts';
 import { Icon } from '../Icons.tsx';
 import type { AudioChoice } from './types.ts';
 
+function formatProviderName(provider?: SubtitleTrack['provider']): string {
+  if (provider === 'opensubtitles') return 'OpenSubtitles';
+  if (provider === 'subdl') return 'SubDL';
+  return 'Online';
+}
+
 interface TracksMenuProps {
+  movieId: string;
   availableSubtitles: SubtitleTrack[];
   audioChoices: AudioChoice[];
   selectedSubId: string | null;
   selectedAudioKey: string;
   hasNonDefaultAudio: boolean;
   menuOpen: boolean;
+  searchLang: string;
+  searchingSubtitles: boolean;
+  autoFetchingSubtitles: boolean;
+  downloadingSubId: string | null;
+  onlineCandidates: OnlineSubtitleCandidate[];
+  onlineConfigured: boolean | null;
+  onlineSearched: boolean;
+  onlineError: string;
   onToggleMenu: () => void;
-  onToggleCc: () => void;
   onSelectAudio: (choice: AudioChoice) => void;
   onSelectSubtitle: (id: string | null) => void;
+  onSearchLangChange: (lang: string) => void;
+  onSearchOnline: (lang?: string, query?: string) => void;
+  onDownloadOnline: (candidate: OnlineSubtitleCandidate) => void;
+  onDeleteOnline: (track: SubtitleTrack) => void;
 }
 
 export function TracksMenu({
+  movieId,
   availableSubtitles,
   audioChoices,
   selectedSubId,
   selectedAudioKey,
   hasNonDefaultAudio,
   menuOpen,
+  searchLang,
+  searchingSubtitles,
+  autoFetchingSubtitles,
+  downloadingSubId,
+  onlineCandidates,
+  onlineConfigured,
+  onlineSearched,
+  onlineError,
   onToggleMenu,
-  onToggleCc,
   onSelectAudio,
   onSelectSubtitle,
+  onSearchLangChange,
+  onSearchOnline,
+  onDownloadOnline,
+  onDeleteOnline,
 }: TracksMenuProps) {
-  const showTracksButton = availableSubtitles.length > 0 || audioChoices.length > 1;
-  if (!showTracksButton) return null;
-
-  const singleSubtitleOnly = audioChoices.length <= 1 && availableSubtitles.length === 1;
-  if (singleSubtitleOnly) {
-    return (
-      <button
-        className={selectedSubId ? 'p-btn on' : 'p-btn'}
-        type="button"
-        aria-pressed={Boolean(selectedSubId)}
-        aria-label="Toggle subtitles"
-        onClick={onToggleCc}
-      >
-        <Icon name="cc" size={17} />
-      </button>
-    );
-  }
-
+  const [customQuery, setCustomQuery] = useState('');
   const tracksButtonActive = Boolean(selectedSubId) || hasNonDefaultAudio || menuOpen;
+
+  useEffect(() => {
+    setCustomQuery('');
+  }, [movieId]);
 
   return (
     <div className="tracks-wrap">
@@ -63,7 +85,7 @@ export function TracksMenu({
       </button>
       {menuOpen && (
         <div className="tracks-menu" onClick={(e) => e.stopPropagation()}>
-          <div className={audioChoices.length > 1 && availableSubtitles.length > 0 ? 'tracks-grid two-col' : 'tracks-grid'}>
+          <div className={audioChoices.length > 1 ? 'tracks-grid two-col' : 'tracks-grid'}>
             {audioChoices.length > 1 && (
               <div className="tracks-col">
                 <div className="tracks-head">Audio</div>
@@ -80,30 +102,139 @@ export function TracksMenu({
                 ))}
               </div>
             )}
-            {availableSubtitles.length > 0 && (
-              <div className="tracks-col">
-                <div className="tracks-head">Subtitles</div>
-                <button
-                  type="button"
-                  className={selectedSubId === null ? 'active' : ''}
-                  onClick={() => onSelectSubtitle(null)}
+            <div className="tracks-col">
+              <div className="tracks-head">Subtitles</div>
+              <button
+                type="button"
+                className={selectedSubId === null ? 'active' : ''}
+                onClick={() => onSelectSubtitle(null)}
+              >
+                <span>Off</span>
+                {selectedSubId === null && <Icon name="check" size={14} />}
+              </button>
+              {availableSubtitles.map((sub) => {
+                const isOnline = sub.source === 'online';
+                const subMeta = isOnline
+                  ? [formatProviderName(sub.provider), sub.releaseName].filter(Boolean).join(' · ')
+                  : '';
+                return (
+                  <div key={sub.id} className="sub-row">
+                    <button
+                      type="button"
+                      className={selectedSubId === sub.id ? 'active sub-main-btn' : 'sub-main-btn'}
+                      onClick={() => onSelectSubtitle(sub.id)}
+                    >
+                      <span className="sub-text-wrap">
+                        <span>{sub.label}</span>
+                        {subMeta && <small className="sub-meta">{subMeta}</small>}
+                      </span>
+                      {selectedSubId === sub.id && <Icon name="check" size={14} />}
+                    </button>
+                    {isOnline && (
+                      <button
+                        type="button"
+                        className="sub-del"
+                        aria-label={`Remove ${sub.label} subtitle`}
+                        title="Remove cached subtitle"
+                        onClick={() => onDeleteOnline(sub)}
+                      >
+                        <Icon name="x" size={13} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+
+              {autoFetchingSubtitles && (
+                <div className="sub-hint">Checking online subtitles…</div>
+              )}
+
+              <div className="sub-online">
+                <div className="tracks-head">Online subtitles</div>
+                <div className="sub-langs">
+                  {SUBTITLE_SEARCH_LANGUAGES.map((item) => (
+                    <button
+                      key={item.code}
+                      type="button"
+                      className={searchLang === item.code ? 'sub-lang-btn active' : 'sub-lang-btn'}
+                      onClick={() => onSearchLangChange(item.code)}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <form
+                  className="sub-search-row"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    onSearchOnline(searchLang, customQuery);
+                  }}
                 >
-                  <span>Off</span>
-                  {selectedSubId === null && <Icon name="check" size={14} />}
-                </button>
-                {availableSubtitles.map((sub) => (
+                  <input
+                    className="sub-search-input"
+                    type="text"
+                    value={customQuery}
+                    onChange={(e) => setCustomQuery(e.target.value)}
+                    placeholder="Custom title (optional)"
+                  />
                   <button
-                    key={sub.id}
-                    type="button"
-                    className={selectedSubId === sub.id ? 'active' : ''}
-                    onClick={() => onSelectSubtitle(sub.id)}
+                    className="sub-search-btn"
+                    type="submit"
+                    disabled={searchingSubtitles}
                   >
-                    <span>{sub.label}</span>
-                    {selectedSubId === sub.id && <Icon name="check" size={14} />}
+                    {searchingSubtitles ? '…' : 'Search'}
                   </button>
-                ))}
+                </form>
+
+                {onlineError && <div className="sub-err">{onlineError}</div>}
+
+                {onlineConfigured === false && (
+                  <div className="sub-hint">
+                    Add SUBDL_API_KEY in Supabase Edge Function secrets to enable online subtitles.
+                  </div>
+                )}
+
+                {onlineSearched &&
+                  onlineConfigured !== false &&
+                  onlineCandidates.length === 0 &&
+                  !searchingSubtitles &&
+                  !onlineError && (
+                    <div className="sub-hint">
+                      No matching subtitles found. Try another language or custom title.
+                    </div>
+                  )}
+
+                {onlineCandidates.length > 0 && (
+                  <div className="sub-candidates">
+                    {onlineCandidates.map((cand) => {
+                      const key = `${cand.provider}:${cand.providerSubId}`;
+                      const isDownloading = downloadingSubId === key;
+                      const meta = [cand.label, formatProviderName(cand.provider), cand.format.toUpperCase()]
+                        .filter(Boolean)
+                        .join(' · ');
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className="sub-cand"
+                          disabled={Boolean(downloadingSubId)}
+                          onClick={() => onDownloadOnline(cand)}
+                        >
+                          <span className="sub-cand-body">
+                            <span className="sub-cand-title">{cand.releaseName}</span>
+                            <small className="sub-meta">{meta}</small>
+                          </span>
+                          <span className="sub-cand-act">
+                            {isDownloading ? '…' : 'Get'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
         </div>
       )}

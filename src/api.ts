@@ -2,18 +2,27 @@ import { createClient, FunctionsHttpError } from '@supabase/supabase-js';
 import {
   ApiError,
   createDriveTokenManager,
+  deleteCachedSubtitleById,
+  extractCachedSubtitleId,
   fetchAllRows,
+  fetchCachedSubtitleContent,
+  fetchCachedSubtitlesForMovie,
   fetchLibraryData,
+  isOnlineSubtitleId,
   MOVIE_SELECT_COLUMNS,
   PROGRESS_SELECT_COLUMNS,
   runStartup,
   SERIES_SELECT_COLUMNS,
+  SUBTITLE_SEARCH_LANGUAGES,
   type LibraryData,
 } from '../shared/api-core';
 import type {
   AudioTrackOption,
   DriveToken,
   Movie,
+  OnlineSubtitleCandidate,
+  OnlineSubtitleDownloadResult,
+  OnlineSubtitleSearchResult,
   Progress,
   SeriesMeta,
   SubtitleTrack,
@@ -21,16 +30,22 @@ import type {
 
 export {
   ApiError,
+  extractCachedSubtitleId,
   fetchAllRows,
   fetchLibraryData,
+  isOnlineSubtitleId,
   MOVIE_SELECT_COLUMNS,
   PROGRESS_SELECT_COLUMNS,
   runStartup,
   SERIES_SELECT_COLUMNS,
+  SUBTITLE_SEARCH_LANGUAGES,
   type AudioTrackOption,
   type DriveToken,
   type LibraryData,
   type Movie,
+  type OnlineSubtitleCandidate,
+  type OnlineSubtitleDownloadResult,
+  type OnlineSubtitleSearchResult,
   type Progress,
   type SeriesMeta,
   type SubtitleTrack,
@@ -41,7 +56,14 @@ export const supabase = createClient(
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,
 );
 
-async function media<T>(action: 'token' | 'sync', extra?: Record<string, unknown>): Promise<T> {
+type MediaAction =
+  | 'token'
+  | 'sync'
+  | 'subtitles_search'
+  | 'subtitles_download'
+  | 'subtitles_auto';
+
+async function media<T>(action: MediaAction, extra?: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke('media', {
     body: { action, ...extra },
   });
@@ -58,6 +80,54 @@ export const syncLibrary = (options?: { refreshMetadata?: boolean }) =>
     'sync',
     options?.refreshMetadata ? { refreshMetadata: true } : undefined,
   );
+
+export function fetchCachedSubtitles(driveFileId: string): Promise<SubtitleTrack[]> {
+  return fetchCachedSubtitlesForMovie(supabase, driveFileId);
+}
+
+export function fetchCachedSubtitleText(cacheId: string): Promise<string | null> {
+  return fetchCachedSubtitleContent(supabase, cacheId);
+}
+
+export function deleteCachedSubtitle(cacheId: string): Promise<void> {
+  return deleteCachedSubtitleById(supabase, cacheId);
+}
+
+export function searchOnlineSubtitles(
+  driveFileId: string,
+  options?: { lang?: string; query?: string },
+): Promise<OnlineSubtitleSearchResult> {
+  return media<OnlineSubtitleSearchResult>('subtitles_search', {
+    driveFileId,
+    lang: options?.lang || 'en',
+    ...(options?.query?.trim() ? { query: options.query.trim() } : {}),
+  });
+}
+
+export function downloadOnlineSubtitle(
+  driveFileId: string,
+  candidate: OnlineSubtitleCandidate,
+): Promise<OnlineSubtitleDownloadResult> {
+  return media<OnlineSubtitleDownloadResult>('subtitles_download', {
+    driveFileId,
+    provider: candidate.provider,
+    providerSubId: candidate.providerSubId,
+    downloadUrl: candidate.downloadUrl,
+    lang: candidate.lang,
+    hi: candidate.hi,
+    releaseName: candidate.releaseName,
+  });
+}
+
+export function autoFetchOnlineSubtitle(
+  driveFileId: string,
+  lang = 'en',
+): Promise<OnlineSubtitleDownloadResult> {
+  return media<OnlineSubtitleDownloadResult>('subtitles_auto', {
+    driveFileId,
+    lang,
+  });
+}
 
 const tokenManager = createDriveTokenManager((force) =>
   media<{ accessToken: string; expiresAt: number }>('token', force ? { force: true } : undefined),
