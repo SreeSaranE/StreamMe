@@ -4,6 +4,7 @@ import { posterSrc, type Movie, type Progress, type SeriesMeta } from '../src/ap
 import {
   buildSubtitleAudit,
   filterAndSortBrowseItems,
+  findRedundantCachedSubtitles,
   formatEpisodeCode,
   formatSeasonLabel,
   formatYearRange,
@@ -631,5 +632,42 @@ describe('catalog helpers', () => {
     const standalone = audit[4];
     expect(standalone.displayTitle).toBe('Standalone Ep');
     expect(standalone.subtitle).toBe('S01E01');
+  });
+
+  it('finds redundant cached online subtitles matching a Drive sidecar language', () => {
+    const movies: Movie[] = [
+      makeMovie({
+        drive_file_id: 'm1',
+        title: 'Both EN',
+        subtitles: [{ id: 'd-en', lang: 'EN', label: 'English' }],
+      }),
+      makeMovie({
+        drive_file_id: 'm2',
+        title: 'Different Lang',
+        subtitles: [{ id: 'd-hi', lang: 'hi', label: 'Hindi' }],
+      }),
+      makeMovie({
+        drive_file_id: 'm3',
+        title: 'Unknown Lang',
+        subtitles: [{ id: 'd-und', lang: 'und', label: 'Unknown' }],
+      }),
+      makeMovie({
+        drive_file_id: 'm4',
+        title: 'Only Online',
+      }),
+    ];
+
+    const audit = buildSubtitleAudit(movies, {
+      m1: [
+        { id: 'online:1', cacheId: '1', lang: 'en', label: 'English', source: 'online', provider: 'subdl' },
+        { id: 'online:2', cacheId: '2', lang: 'ta', label: 'Tamil', source: 'online', provider: 'subdl' },
+      ],
+      m2: [{ id: 'online:3', cacheId: '3', lang: 'en', label: 'English', source: 'online', provider: 'subdl' }],
+      m3: [{ id: 'online:4', cacheId: '4', lang: 'und', label: 'Unknown', source: 'online', provider: 'subdl' }],
+      m4: [{ id: 'online:5', cacheId: '5', lang: 'en', label: 'English', source: 'online', provider: 'subdl' }],
+    });
+
+    const redundant = findRedundantCachedSubtitles(audit);
+    expect(redundant.map((r) => `${r.driveFileId}:${r.track.id}`)).toEqual(['m1:online:1']);
   });
 });

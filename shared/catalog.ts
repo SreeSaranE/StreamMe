@@ -737,3 +737,25 @@ export function buildSubtitleAudit(
 
   return items.sort(compareAuditItems);
 }
+
+export function findRedundantCachedSubtitles(
+  items: SubtitleAuditItem[],
+): Array<{ driveFileId: string; track: SubtitleTrack }> {
+  const redundant: Array<{ driveFileId: string; track: SubtitleTrack }> = [];
+  for (const item of items) {
+    if (!item.driveSubtitles.length || !item.onlineSubtitles.length) continue;
+    const driveLangs = new Set(
+      item.driveSubtitles
+        .map((s) => (s.lang ?? '').trim().toLowerCase())
+        .filter((lang) => lang && lang !== 'und'),
+    );
+    if (!driveLangs.size) continue;
+    for (const track of item.onlineSubtitles) {
+      const lang = (track.lang ?? '').trim().toLowerCase();
+      if (lang && lang !== 'und' && driveLangs.has(lang)) {
+        redundant.push({ driveFileId: item.movie.drive_file_id, track });
+      }
+    }
+  }
+  return redundant;
+}
