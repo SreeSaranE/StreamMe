@@ -30,7 +30,10 @@ export default function Sidebar({
   onToggleCollapse,
   onCloseMobile,
 }: SidebarProps) {
-  const initial = (userEmail || 'U').trim().charAt(0).toUpperCase();
+  const trimmedEmail = (userEmail || '').trim();
+  const atIndex = trimmedEmail.indexOf('@');
+  const displayName = atIndex > 0 ? trimmedEmail.slice(0, atIndex) : trimmedEmail;
+  const initial = (displayName || 'U').charAt(0).toUpperCase();
   const closeBtnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -172,13 +175,13 @@ export default function Sidebar({
           <Link
             className={route.name === 'settings' ? 'acct-btn active' : 'acct-btn'}
             to="/settings"
-            title={`Settings — ${userEmail}`}
+            title={userEmail ? `Settings — ${userEmail}` : 'Settings'}
             aria-label="Open Settings"
             onClick={() => onCloseMobile(false)}
           >
             <span className="avatar">{initial}</span>
             <span className="acct-meta">
-              <span className="acct-email">{userEmail}</span>
+              <span className="acct-email">{displayName}</span>
               <span className="acct-sub">Settings</span>
             </span>
             <Icon name="settings" size={14} className="acct-gear" />
