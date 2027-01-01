@@ -31,7 +31,6 @@ interface AdminPageProps {
 }
 
 type StatusFilter = 'missing' | 'cached' | 'has' | 'all';
-type TypeFilter = 'all' | 'movie' | 'episode';
 
 interface BatchRowStatus {
   state: 'queued' | 'downloading' | 'downloaded' | 'not-found' | 'rate-limited' | 'error';
@@ -110,14 +109,14 @@ export default function AdminPage({
   const searchReqIdRef = useRef(0);
   const confirmDeleteTimerRef = useRef<number | undefined>(undefined);
   const confirmCleanupTimerRef = useRef<number | undefined>(undefined);
+  const selectAllRef = useRef<HTMLInputElement>(null);
 
   const [cachedByMovie, setCachedByMovie] = useState<Record<string, SubtitleTrack[]>>({});
   const [loadingSubs, setLoadingSubs] = useState(true);
   const [subsError, setSubsError] = useState('');
 
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('missing');
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
-  const [seriesFilter, setSeriesFilter] = useState('');
+  const [scopeFilter, setScopeFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [batchLang, setBatchLang] = useState('en');
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
@@ -202,24 +201,26 @@ export default function AdminPage({
   }, [redundantCached.length, confirmCleanup]);
 
   useEffect(() => {
-    if (!seriesFilter) return;
-    const stillExists = seriesNames.some(
-      (name) => name.toLowerCase() === seriesFilter.toLowerCase(),
-    );
-    if (!stillExists) setSeriesFilter('');
-  }, [seriesNames, seriesFilter]);
+    if (!scopeFilter.startsWith('series:')) return;
+    const selectedSeries = scopeFilter.slice('series:'.length).toLowerCase();
+    const stillExists = seriesNames.some((name) => name.toLowerCase() === selectedSeries);
+    if (!stillExists) setScopeFilter('all');
+  }, [seriesNames, scopeFilter]);
 
   const filteredItems = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const sFilter = seriesFilter.trim().toLowerCase();
+    const selectedSeries = scopeFilter.startsWith('series:')
+      ? scopeFilter.slice('series:'.length).toLowerCase()
+      : '';
     return auditItems.filter((item) => {
       if (statusFilter === 'missing' && item.hasSubtitles) return false;
       if (statusFilter === 'cached' && item.onlineSubtitles.length === 0) return false;
       if (statusFilter === 'has' && !item.hasSubtitles) return false;
-      if (typeFilter !== 'all' && item.kind !== typeFilter) return false;
-      if (sFilter) {
+      if (scopeFilter === 'movie' && item.kind !== 'movie') return false;
+      if (scopeFilter === 'episode' && item.kind !== 'episode') return false;
+      if (selectedSeries) {
         if (item.kind !== 'episode') return false;
-        if ((item.movie.series_name ?? '').trim().toLowerCase() !== sFilter) return false;
+        if ((item.movie.series_name ?? '').trim().toLowerCase() !== selectedSeries) return false;
       }
       if (q) {
         const hay = [
@@ -236,12 +237,24 @@ export default function AdminPage({
       }
       return true;
     });
-  }, [auditItems, statusFilter, typeFilter, seriesFilter, query]);
+  }, [auditItems, statusFilter, scopeFilter, query]);
 
   const visibleMissingIds = useMemo(
     () => filteredItems.filter((item) => !item.hasSubtitles).map((item) => item.movie.drive_file_id),
     [filteredItems],
   );
+  const allVisibleSelected =
+    visibleMissingIds.length > 0 && visibleMissingIds.every((id) => selectedIds.has(id));
+  const someVisibleSelected =
+    visibleMissingIds.length > 0 && visibleMissingIds.some((id) => selectedIds.has(id));
+  const showCheckboxes = visibleMissingIds.length > 0;
+  const showListBar = showCheckboxes || selectedIds.size > 0 || batchRunning;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected && !allVisibleSelected;
+    }
+  }, [someVisibleSelected, allVisibleSelected]);
 
   const toggleSelect = useCallback(
     (id: string) => {
@@ -256,11 +269,15 @@ export default function AdminPage({
     [busy],
   );
 
-  const selectAllVisible = useCallback(() => {
+  const toggleSelectAllVisible = useCallback(() => {
     if (busy || !visibleMissingIds.length) return;
     setSelectedIds((prev) => {
       const next = new Set(prev);
-      for (const id of visibleMissingIds) next.add(id);
+      const allSelected = visibleMissingIds.every((id) => next.has(id));
+      for (const id of visibleMissingIds) {
+        if (allSelected) next.delete(id);
+        else next.add(id);
+      }
       return next;
     });
   }, [busy, visibleMissingIds]);
@@ -681,157 +698,10 @@ export default function AdminPage({
       <section className="sec">
         <div className="admin-sec-head">
           <h2 className="sec-title">Subtitles</h2>
-          <button
-            className="btn"
-            type="button"
-            onClick={() => void loadCachedSubs()}
-            disabled={loadingSubs || busy}
-          >
-            <Icon name="refresh" size={14} className={loadingSubs ? 'spin' : ''} />
-            <span>{loadingSubs ? 'Loading…' : 'Reload'}</span>
-          </button>
-        </div>
-
-        <div className="admin-stats">
-          <div className="stat-card">
-            <div className="stat-label">With subtitles</div>
-            <div className="stat-value">{withSubCount}</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">Cached in DB</div>
-            <div className="stat-value">{cachedCount}</div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-label">Missing subtitles</div>
-            <div className="stat-value">{missingCount}</div>
-          </div>
-        </div>
-
-        <ErrorBanner message={subsError} onDismiss={() => setSubsError('')} />
-        <ErrorBanner message={batchBanner} onDismiss={() => setBatchBanner('')} />
-
-        <div className="admin-sub-toolbar">
-          <div className="admin-sub-filters">
-            <div className="seg-inline" role="group" aria-label="Subtitle status filter">
-              {(
-                [
-                  ['missing', `Missing (${missingCount})`],
-                  ['cached', `Cached (${cachedCount})`],
-                  ['has', `Has (${withSubCount})`],
-                  ['all', `All (${auditItems.length})`],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={statusFilter === value ? 'active' : ''}
-                  aria-pressed={statusFilter === value}
-                  onClick={() => setStatusFilter(value)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            <div className="seg-inline" role="group" aria-label="Media type filter">
-              {(
-                [
-                  ['all', 'All'],
-                  ['movie', 'Movies'],
-                  ['episode', 'Episodes'],
-                ] as const
-              ).map(([value, label]) => (
-                <button
-                  key={value}
-                  type="button"
-                  className={typeFilter === value ? 'active' : ''}
-                  aria-pressed={typeFilter === value}
-                  onClick={() => {
-                    setTypeFilter(value);
-                    if (value === 'movie') setSeriesFilter('');
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-
-            {seriesNames.length > 0 && typeFilter !== 'movie' && (
-              <select
-                className="s-select"
-                aria-label="Filter by series"
-                value={seriesFilter}
-                onChange={(e) => setSeriesFilter(e.target.value)}
-              >
-                <option value="">All series</option>
-                {seriesNames.map((name) => (
-                  <option key={name} value={name}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            )}
-
-            <input
-              type="search"
-              className="admin-search-input"
-              placeholder="Filter titles…"
-              aria-label="Filter subtitle list"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-          </div>
-
-          <div className="admin-sub-actions">
-            <select
-              className="s-select"
-              aria-label="Batch subtitle language"
-              value={batchLang}
-              disabled={busy}
-              onChange={(e) => setBatchLang(e.target.value)}
-            >
-              {SUBTITLE_SEARCH_LANGUAGES.map((lang) => (
-                <option key={lang.code} value={lang.code}>
-                  {lang.label}
-                </option>
-              ))}
-            </select>
-
-            <button
-              className="btn"
-              type="button"
-              onClick={selectAllVisible}
-              disabled={busy || visibleMissingIds.length === 0}
-            >
-              Select all visible
-            </button>
-            <button
-              className="btn"
-              type="button"
-              onClick={clearSelection}
-              disabled={busy || selectedIds.size === 0}
-            >
-              Clear
-            </button>
-
-            {batchRunning ? (
-              <button className="btn btn-pri" type="button" onClick={stopBatchDownload}>
-                Stop ({batchProgress?.done ?? 0}/{batchProgress?.total ?? 0})
-              </button>
-            ) : (
-              <button
-                className="btn btn-pri"
-                type="button"
-                onClick={() => void runBatchDownload()}
-                disabled={busy || selectedIds.size === 0}
-              >
-                Download selected ({selectedIds.size})
-              </button>
-            )}
-
+          <div className="admin-sec-actions">
             {redundantCached.length > 0 && (
               <button
-                className={confirmCleanup ? 'btn btn-danger' : 'btn'}
+                className={confirmCleanup ? 'btn btn-sm btn-danger' : 'btn btn-sm'}
                 type="button"
                 disabled={busy}
                 onClick={() => void handleCleanupRedundant()}
@@ -840,13 +710,143 @@ export default function AdminPage({
                   ? 'Cleaning…'
                   : confirmCleanup
                     ? `Confirm remove (${redundantCached.length})`
-                    : `Clean up redundant cache (${redundantCached.length})`}
+                    : `Clean cache (${redundantCached.length})`}
               </button>
             )}
+            <button
+              className="btn btn-sm"
+              type="button"
+              onClick={() => void loadCachedSubs()}
+              disabled={loadingSubs || busy}
+            >
+              <Icon name="refresh" size={13} className={loadingSubs ? 'spin' : ''} />
+              <span>{loadingSubs ? 'Loading…' : 'Reload'}</span>
+            </button>
           </div>
         </div>
 
+        <ErrorBanner message={subsError} onDismiss={() => setSubsError('')} />
+        <ErrorBanner message={batchBanner} onDismiss={() => setBatchBanner('')} />
+
+        <div className="admin-sub-bar">
+          <div className="seg-inline" role="group" aria-label="Subtitle status filter">
+            {(
+              [
+                ['missing', 'Missing', missingCount],
+                ['cached', 'Cached', cachedCount],
+                ['has', 'Has', withSubCount],
+                ['all', 'All', auditItems.length],
+              ] as const
+            ).map(([value, label, count]) => (
+              <button
+                key={value}
+                type="button"
+                className={statusFilter === value ? 'active' : ''}
+                aria-pressed={statusFilter === value}
+                onClick={() => setStatusFilter(value)}
+              >
+                <span>{label}</span>
+                <span className="seg-count">{count}</span>
+              </button>
+            ))}
+          </div>
+
+          <select
+            className="s-select admin-scope-select"
+            aria-label="Filter by type or series"
+            value={scopeFilter}
+            onChange={(e) => setScopeFilter(e.target.value)}
+          >
+            <option value="all">All media</option>
+            <option value="movie">Movies</option>
+            <option value="episode">All episodes</option>
+            {seriesNames.length > 0 && (
+              <optgroup label="Series">
+                {seriesNames.map((name) => (
+                  <option key={name} value={`series:${name}`}>
+                    {name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
+          </select>
+
+          <input
+            type="search"
+            className="admin-search-input"
+            placeholder="Filter titles…"
+            aria-label="Filter subtitle list"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+        </div>
+
         <div className="admin-sub-list">
+          {showListBar && (
+            <div className="admin-list-bar">
+              <div className="admin-list-bar-left">
+                {showCheckboxes ? (
+                  <label className="admin-select-all">
+                    <input
+                      ref={selectAllRef}
+                      type="checkbox"
+                      className="admin-check"
+                      checked={allVisibleSelected}
+                      disabled={busy}
+                      onChange={toggleSelectAllVisible}
+                    />
+                    <span>
+                      {selectedIds.size > 0 ? `${selectedIds.size} selected` : 'Select all'}
+                    </span>
+                  </label>
+                ) : (
+                  <span className="admin-select-all">
+                    {selectedIds.size > 0 ? `${selectedIds.size} selected` : ''}
+                  </span>
+                )}
+                {selectedIds.size > 0 && !busy && (
+                  <button
+                    type="button"
+                    className="admin-text-btn"
+                    onClick={clearSelection}
+                  >
+                    Clear
+                  </button>
+                )}
+              </div>
+
+              <div className="admin-list-bar-right">
+                <select
+                  className="s-select admin-lang-select"
+                  aria-label="Batch subtitle language"
+                  value={batchLang}
+                  disabled={busy}
+                  onChange={(e) => setBatchLang(e.target.value)}
+                >
+                  {SUBTITLE_SEARCH_LANGUAGES.map((lang) => (
+                    <option key={lang.code} value={lang.code}>
+                      {lang.label}
+                    </option>
+                  ))}
+                </select>
+                {batchRunning ? (
+                  <button className="btn btn-sm btn-pri" type="button" onClick={stopBatchDownload}>
+                    Stop ({batchProgress?.done ?? 0}/{batchProgress?.total ?? 0})
+                  </button>
+                ) : (
+                  <button
+                    className="btn btn-sm btn-pri"
+                    type="button"
+                    onClick={() => void runBatchDownload()}
+                    disabled={busy || selectedIds.size === 0}
+                  >
+                    {selectedIds.size > 0 ? `Download (${selectedIds.size})` : 'Download'}
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
           {filteredItems.length === 0 ? (
             <div className="admin-sub-empty">
               {loadingSubs
@@ -864,88 +864,88 @@ export default function AdminPage({
               const rowStatus = batchStatus[id];
               const isSearchOpen = inlineSearch?.driveFileId === id;
               const allTracks = [...item.driveSubtitles, ...item.onlineSubtitles];
+              const showMissingPill = !item.hasSubtitles && statusFilter === 'all';
+              const showTags = item.hasSubtitles || showMissingPill || Boolean(rowStatus);
 
               return (
                 <div key={id} className="admin-sub-item">
                   <div className="admin-sub-row">
-                    {!item.hasSubtitles ? (
-                      <input
-                        type="checkbox"
-                        className="admin-check"
-                        checked={isSelected}
-                        disabled={busy}
-                        aria-label={`Select ${item.displayTitle}`}
-                        onChange={() => toggleSelect(id)}
-                      />
-                    ) : (
-                      <span className="admin-check-spacer" aria-hidden="true" />
-                    )}
+                    {showCheckboxes &&
+                      (!item.hasSubtitles ? (
+                        <input
+                          type="checkbox"
+                          className="admin-check"
+                          checked={isSelected}
+                          disabled={busy}
+                          aria-label={`Select ${item.displayTitle}`}
+                          onChange={() => toggleSelect(id)}
+                        />
+                      ) : (
+                        <span className="admin-check-spacer" aria-hidden="true" />
+                      ))}
 
                     <div className="admin-sub-main">
-                      <div className="admin-sub-title-line">
-                        <span className="admin-sub-title">{item.displayTitle}</span>
-                        <span className="admin-badge">
-                          {item.kind === 'episode' ? 'Episode' : 'Movie'}
-                        </span>
-                      </div>
+                      <div className="admin-sub-title">{item.displayTitle}</div>
                       {item.subtitle && <div className="s-hint">{item.subtitle}</div>}
-                      <div className="admin-sub-tags">
-                        {item.hasSubtitles ? (
-                          allTracks.map((sub) =>
-                            sub.source === 'online' ? (
-                              <span key={sub.id} className="admin-badge ok cached-chip">
-                                <span>{sub.label} (Online)</span>
-                                <button
-                                  type="button"
-                                  className="admin-chip-btn"
-                                  title="Download to device for Google Drive"
-                                  aria-label={`Download ${sub.label} subtitle`}
-                                  disabled={savingSubId === sub.id || deletingSubId === sub.id}
-                                  onClick={() => void handleSaveLocal(item.movie, sub)}
-                                >
-                                  <Icon name="download" size={12} />
-                                </button>
-                                {confirmDeleteSubId === sub.id ? (
-                                  <button
-                                    type="button"
-                                    className="admin-chip-confirm"
-                                    aria-label={`Confirm remove ${sub.label} from cache`}
-                                    disabled={busy || deletingSubId === sub.id}
-                                    onClick={() => void handleDeleteCached(id, sub)}
-                                  >
-                                    Remove?
-                                  </button>
+                      {showTags && (
+                        <div className="admin-sub-tags">
+                          {item.hasSubtitles
+                            ? allTracks.map((sub) =>
+                                sub.source === 'online' ? (
+                                  <span key={sub.id} className="admin-badge ok cached-chip">
+                                    <span>{sub.label}</span>
+                                    <button
+                                      type="button"
+                                      className="admin-chip-btn"
+                                      title="Download to device for Google Drive"
+                                      aria-label={`Download ${sub.label} subtitle`}
+                                      disabled={savingSubId === sub.id || deletingSubId === sub.id}
+                                      onClick={() => void handleSaveLocal(item.movie, sub)}
+                                    >
+                                      <Icon name="download" size={12} />
+                                    </button>
+                                    {confirmDeleteSubId === sub.id ? (
+                                      <button
+                                        type="button"
+                                        className="admin-chip-confirm"
+                                        aria-label={`Confirm remove ${sub.label} from cache`}
+                                        disabled={busy || deletingSubId === sub.id}
+                                        onClick={() => void handleDeleteCached(id, sub)}
+                                      >
+                                        Remove?
+                                      </button>
+                                    ) : (
+                                      <button
+                                        type="button"
+                                        className="admin-chip-btn danger"
+                                        title="Remove from Supabase cache"
+                                        aria-label={`Remove ${sub.label} from cache`}
+                                        disabled={busy || deletingSubId === sub.id}
+                                        onClick={() => requestDeleteCached(sub.id)}
+                                      >
+                                        <Icon name="x" size={12} />
+                                      </button>
+                                    )}
+                                  </span>
                                 ) : (
-                                  <button
-                                    type="button"
-                                    className="admin-chip-btn danger"
-                                    title="Remove from Supabase cache"
-                                    aria-label={`Remove ${sub.label} from cache`}
-                                    disabled={busy || deletingSubId === sub.id}
-                                    onClick={() => requestDeleteCached(sub.id)}
-                                  >
-                                    <Icon name="x" size={12} />
-                                  </button>
-                                )}
-                              </span>
-                            ) : (
-                              <span key={sub.id} className="admin-badge ok">
-                                {sub.label} (Drive)
-                              </span>
-                            ),
-                          )
-                        ) : (
-                          <span className="admin-badge missing">Missing</span>
-                        )}
-                        {rowStatus && (
-                          <span
-                            className={`admin-badge status-${rowStatus.state}`}
-                            title={rowStatus.message}
-                          >
-                            {statusPillLabel(rowStatus)}
-                          </span>
-                        )}
-                      </div>
+                                  <span key={sub.id} className="admin-badge ok">
+                                    {sub.label} · Drive
+                                  </span>
+                                ),
+                              )
+                            : showMissingPill && (
+                                <span className="admin-badge missing">Missing</span>
+                              )}
+                          {rowStatus && (
+                            <span
+                              className={`admin-badge status-${rowStatus.state}`}
+                              title={rowStatus.message}
+                            >
+                              {statusPillLabel(rowStatus)}
+                            </span>
+                          )}
+                        </div>
+                      )}
                       {rowStatus?.message &&
                         (rowStatus.state === 'not-found' ||
                           rowStatus.state === 'error' ||
@@ -955,7 +955,7 @@ export default function AdminPage({
                     </div>
 
                     <button
-                      className="btn admin-search-toggle"
+                      className="btn btn-sm admin-search-toggle"
                       type="button"
                       disabled={busy}
                       onClick={() => toggleInlineSearch(id)}

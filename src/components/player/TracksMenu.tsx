@@ -76,10 +76,14 @@ export function TracksMenu({
   onDeleteOnline,
 }: TracksMenuProps) {
   const [customQuery, setCustomQuery] = useState('');
+  const [onlineOpen, setOnlineOpen] = useState(false);
+  const hasSubtitles = availableSubtitles.length > 0;
+  const showOnlineBody = !hasSubtitles || onlineOpen;
   const tracksButtonActive = Boolean(selectedSubId) || hasNonDefaultAudio || menuOpen;
 
   useEffect(() => {
     setCustomQuery('');
+    setOnlineOpen(false);
   }, [movieId]);
 
   return (
@@ -192,88 +196,109 @@ export function TracksMenu({
               </div>
 
               <div className="sub-online">
-                <div className="tracks-head">Online subtitles</div>
-                <div className="sub-langs">
-                  {SUBTITLE_SEARCH_LANGUAGES.map((item) => (
-                    <button
-                      key={item.code}
-                      type="button"
-                      className={searchLang === item.code ? 'sub-lang-btn active' : 'sub-lang-btn'}
-                      onClick={() => onSearchLangChange(item.code)}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-
-                <form
-                  className="sub-search-row"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    onSearchOnline(searchLang, customQuery);
-                  }}
-                >
-                  <input
-                    className="sub-search-input"
-                    type="text"
-                    value={customQuery}
-                    onChange={(e) => setCustomQuery(e.target.value)}
-                    placeholder="Custom title (optional)"
-                  />
+                {hasSubtitles ? (
                   <button
-                    className="sub-search-btn"
-                    type="submit"
-                    disabled={searchingSubtitles}
+                    type="button"
+                    className="sub-online-toggle"
+                    aria-expanded={onlineOpen}
+                    onClick={() => setOnlineOpen((open) => !open)}
                   >
-                    {searchingSubtitles ? '…' : 'Search'}
+                    <span className="tracks-head">Online subtitles</span>
+                    <Icon
+                      name="chevronRight"
+                      size={14}
+                      className={onlineOpen ? 'sub-online-chev open' : 'sub-online-chev'}
+                    />
                   </button>
-                </form>
-
-                {onlineError && <div className="sub-err">{onlineError}</div>}
-
-                {onlineConfigured === false && (
-                  <div className="sub-hint">
-                    Add SUBDL_API_KEY in Supabase Edge Function secrets to enable online subtitles.
-                  </div>
+                ) : (
+                  <div className="tracks-head">Online subtitles</div>
                 )}
 
-                {onlineSearched &&
-                  onlineConfigured !== false &&
-                  onlineCandidates.length === 0 &&
-                  !searchingSubtitles &&
-                  !onlineError && (
-                    <div className="sub-hint">
-                      No matching subtitles found. Try another language or custom title.
-                    </div>
-                  )}
-
-                {onlineCandidates.length > 0 && (
-                  <div className="sub-candidates">
-                    {onlineCandidates.map((cand) => {
-                      const key = `${cand.provider}:${cand.providerSubId}`;
-                      const isDownloading = downloadingSubId === key;
-                      const meta = [cand.label, formatProviderName(cand.provider), cand.format.toUpperCase()]
-                        .filter(Boolean)
-                        .join(' · ');
-                      return (
+                {showOnlineBody && (
+                  <>
+                    <div className="sub-langs">
+                      {SUBTITLE_SEARCH_LANGUAGES.map((item) => (
                         <button
-                          key={key}
+                          key={item.code}
                           type="button"
-                          className="sub-cand"
-                          disabled={Boolean(downloadingSubId)}
-                          onClick={() => onDownloadOnline(cand)}
+                          className={searchLang === item.code ? 'sub-lang-btn active' : 'sub-lang-btn'}
+                          onClick={() => onSearchLangChange(item.code)}
                         >
-                          <span className="sub-cand-body">
-                            <span className="sub-cand-title">{cand.releaseName}</span>
-                            <small className="sub-meta">{meta}</small>
-                          </span>
-                          <span className="sub-cand-act">
-                            {isDownloading ? '…' : 'Get'}
-                          </span>
+                          {item.label}
                         </button>
-                      );
-                    })}
-                  </div>
+                      ))}
+                    </div>
+
+                    <form
+                      className="sub-search-row"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        onSearchOnline(searchLang, customQuery);
+                      }}
+                    >
+                      <input
+                        className="sub-search-input"
+                        type="text"
+                        value={customQuery}
+                        onChange={(e) => setCustomQuery(e.target.value)}
+                        placeholder="Custom title (optional)"
+                      />
+                      <button
+                        className="sub-search-btn"
+                        type="submit"
+                        disabled={searchingSubtitles}
+                      >
+                        {searchingSubtitles ? '…' : 'Search'}
+                      </button>
+                    </form>
+
+                    {onlineError && <div className="sub-err">{onlineError}</div>}
+
+                    {onlineConfigured === false && (
+                      <div className="sub-hint">
+                        Add SUBDL_API_KEY in Supabase Edge Function secrets to enable online subtitles.
+                      </div>
+                    )}
+
+                    {onlineSearched &&
+                      onlineConfigured !== false &&
+                      onlineCandidates.length === 0 &&
+                      !searchingSubtitles &&
+                      !onlineError && (
+                        <div className="sub-hint">
+                          No matching subtitles found. Try another language or custom title.
+                        </div>
+                      )}
+
+                    {onlineCandidates.length > 0 && (
+                      <div className="sub-candidates">
+                        {onlineCandidates.map((cand) => {
+                          const key = `${cand.provider}:${cand.providerSubId}`;
+                          const isDownloading = downloadingSubId === key;
+                          const meta = [cand.label, formatProviderName(cand.provider), cand.format.toUpperCase()]
+                            .filter(Boolean)
+                            .join(' · ');
+                          return (
+                            <button
+                              key={key}
+                              type="button"
+                              className="sub-cand"
+                              disabled={Boolean(downloadingSubId)}
+                              onClick={() => onDownloadOnline(cand)}
+                            >
+                              <span className="sub-cand-body">
+                                <span className="sub-cand-title">{cand.releaseName}</span>
+                                <small className="sub-meta">{meta}</small>
+                              </span>
+                              <span className="sub-cand-act">
+                                {isDownloading ? '…' : 'Get'}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>
