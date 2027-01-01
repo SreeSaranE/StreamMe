@@ -87,6 +87,8 @@ export function NativePlayer({
 
   const currentTimeRef = useRef(0);
   const durationRef = useRef(movie.duration_seconds ?? 0);
+  const isScrubbingRef = useRef(false);
+  const pendingSeekRef = useRef<{ target: number; until: number } | null>(null);
   const initialResumeAppliedRef = useRef(false);
   const restoringPositionRef = useRef(false);
   const pendingRestoreRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
@@ -200,6 +202,7 @@ export function NativePlayer({
   });
 
   const resetPosition = useCallback(() => {
+    pendingSeekRef.current = null;
     currentTimeRef.current = 0;
     setCurrentTime(0);
     try {
@@ -349,6 +352,7 @@ export function NativePlayer({
           pendingRestoreRef.current = null;
           try {
             if (restore.time > 0) {
+              pendingSeekRef.current = null;
               videoPlayer.currentTime = restore.time;
               currentTimeRef.current = restore.time;
               setCurrentTime(restore.time);
@@ -452,7 +456,17 @@ export function NativePlayer({
       }),
 
       videoPlayer.addListener('timeUpdate', (payload) => {
-        if (restoringPositionRef.current) return;
+        if (restoringPositionRef.current || isScrubbingRef.current) return;
+        const pendingSeek = pendingSeekRef.current;
+        if (pendingSeek) {
+          if (
+            Date.now() < pendingSeek.until &&
+            Math.abs(payload.currentTime - pendingSeek.target) > 1.5
+          ) {
+            return;
+          }
+          pendingSeekRef.current = null;
+        }
         currentTimeRef.current = payload.currentTime;
         setCurrentTime(payload.currentTime);
         if (Number.isFinite(payload.bufferedPosition) && payload.bufferedPosition >= 0) {
@@ -558,21 +572,38 @@ export function NativePlayer({
   }, [audio, ended, scheduleHide, videoPlayer]);
 
   const seekTo = useCallback(
-    (nextTime: number) => {
+    (nextTime: number, options?: { autoPlay?: boolean }) => {
       const dur = durationRef.current;
       const clamped = Math.max(0, dur > 0 ? Math.min(dur, nextTime) : nextTime);
       currentTimeRef.current = clamped;
       setCurrentTime(clamped);
       if (ended) {
         setEnded(false);
-        setNextCountdown(null);
       }
+      setNextCountdown(null);
+      pendingSeekRef.current = { target: clamped, until: Date.now() + 600 };
       try {
         videoPlayer.currentTime = clamped;
       } catch {
         // Ignore if released.
       }
       audio.syncAudioTime(clamped, true);
+      if (options?.autoPlay) {
+        wasPlayingRef.current = true;
+        if (audio.syncStateRef.current.audioBuffering) {
+          audio.applySyncState({
+            ...audio.syncStateRef.current,
+            resumeAfterAudio: true,
+          });
+          setPlaying(true);
+        } else {
+          try {
+            videoPlayer.play();
+          } catch {
+            // Ignore if released.
+          }
+        }
+      }
       progress.save(false);
     },
     [audio, ended, progress, videoPlayer],
@@ -934,13 +965,18 @@ export function NativePlayer({
                 duration={duration}
                 bufferedEnd={bufferedEnd}
                 onScrubStart={() => {
+                  isScrubbingRef.current = true;
                   setIsScrubbing(true);
                   clearHideTimer();
                 }}
                 onScrubChange={(t) => setCurrentTime(t)}
-                onSeekTo={seekTo}
-                onScrubEnd={() => {
+                onSeekTo={(t) => seekTo(t, { autoPlay: true })}
+                onScrubEnd={(didSeek) => {
+                  isScrubbingRef.current = false;
                   setIsScrubbing(false);
+                  if (!didSeek) {
+                    setCurrentTime(currentTimeRef.current);
+                  }
                   scheduleHide();
                 }}
               />

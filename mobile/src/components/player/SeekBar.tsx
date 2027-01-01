@@ -9,7 +9,7 @@ interface SeekBarProps {
   onScrubStart: () => void;
   onScrubChange?: (time: number) => void;
   onSeekTo: (time: number) => void;
-  onScrubEnd: () => void;
+  onScrubEnd: (didSeek: boolean) => void;
 }
 
 export function SeekBar({
@@ -40,6 +40,7 @@ export function SeekBar({
     () =>
       PanResponder.create({
         onStartShouldSetPanResponder: () => true,
+        onStartShouldSetPanResponderCapture: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderTerminationRequest: () => false,
         onPanResponderGrant: (evt) => {
@@ -82,12 +83,12 @@ export function SeekBar({
           if (result) {
             callbacksRef.current.onSeekTo(result.time);
           }
-          callbacksRef.current.onScrubEnd();
+          callbacksRef.current.onScrubEnd(Boolean(result));
         },
         onPanResponderTerminate: () => {
           setDragging(false);
           setScrubTime(null);
-          callbacksRef.current.onScrubEnd();
+          callbacksRef.current.onScrubEnd(false);
         },
       }),
     [],
@@ -103,6 +104,7 @@ export function SeekBar({
 
   return (
     <View
+      collapsable={false}
       style={styles.hitArea}
       onLayout={handleLayout}
       accessibilityRole="adjustable"
@@ -127,8 +129,8 @@ export function SeekBar({
 
 const styles = StyleSheet.create({
   hitArea: {
-    flex: 1,
-    height: 28,
+    width: '100%',
+    height: 36,
     justifyContent: 'center',
     position: 'relative',
   },
