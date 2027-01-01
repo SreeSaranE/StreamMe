@@ -702,7 +702,7 @@ export function NativePlayer({
   );
 
   const handlePressSubtitles = useCallback(() => {
-    if (subtitles.availableSubtitles.length === 1) {
+    if (isOffline && subtitles.availableSubtitles.length === 1) {
       subtitles.selectSubtitle(
         subtitles.selectedSubId ? null : subtitles.availableSubtitles[0].id,
       );
@@ -710,7 +710,17 @@ export function NativePlayer({
       return;
     }
     setPicker('subtitles');
-  }, [subtitles, scheduleHide]);
+  }, [isOffline, subtitles, scheduleHide]);
+
+  const handleDownloadOnlineSubtitle = useCallback(
+    async (candidate: Parameters<typeof subtitles.downloadOnline>[0]) => {
+      const ok = await subtitles.downloadOnline(candidate);
+      if (ok) {
+        setPicker(null);
+      }
+    },
+    [subtitles],
+  );
 
   const handleRetry = useCallback(() => {
     if (isLocalPlayback) {
@@ -893,7 +903,7 @@ export function NativePlayer({
                     </Text>
                   </Pressable>
 
-                  {subtitles.availableSubtitles.length > 0 ? (
+                  {subtitles.availableSubtitles.length > 0 || !isOffline ? (
                     <Pressable
                       accessibilityRole="button"
                       accessibilityLabel="Subtitles"
@@ -1047,15 +1057,29 @@ export function NativePlayer({
       ) : null}
 
       <TracksModal
+        movieId={movie.drive_file_id}
         picker={picker}
         audioChoices={audio.audioChoices}
         selectedAudioKey={audio.selectedAudioKey}
         availableSubtitles={subtitles.availableSubtitles}
         selectedSubId={subtitles.selectedSubId}
         speed={speed}
+        isOffline={isOffline}
+        searchLang={subtitles.searchLang}
+        searchingSubtitles={subtitles.searching}
+        autoFetchingSubtitles={subtitles.autoFetching}
+        downloadingSubId={subtitles.downloadingSubId}
+        onlineCandidates={subtitles.onlineCandidates}
+        onlineConfigured={subtitles.onlineConfigured}
+        onlineSearched={subtitles.onlineSearched}
+        onlineError={subtitles.onlineError}
         onSelectAudio={handleSelectAudio}
         onSelectSubtitle={handleSelectSubtitle}
         onSelectSpeed={handleSelectSpeed}
+        onSearchLangChange={subtitles.setSearchLang}
+        onSearchOnline={(lang, query) => void subtitles.searchOnline(lang, query)}
+        onDownloadOnline={(candidate) => void handleDownloadOnlineSubtitle(candidate)}
+        onDeleteOnline={(track) => void subtitles.deleteOnline(track)}
         onClose={() => setPicker(null)}
       />
     </View>

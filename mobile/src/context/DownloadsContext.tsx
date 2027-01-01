@@ -10,10 +10,15 @@ import {
   useState,
   type ReactNode,
 } from 'react';
-import { driveMediaUrl } from '@shared/api-core';
+import {
+  driveMediaUrl,
+  extractCachedSubtitleId,
+  isOnlineSubtitleId,
+} from '@shared/api-core';
 import { resolveSubtitles } from '@shared/playback';
 import type { Movie } from '@shared/types';
 import { DownloadOptionsModal } from '@/components/DownloadOptionsModal';
+import { fetchCachedSubtitles, fetchCachedSubtitleText } from '@/lib/api';
 import {
   clearAllDownloadsOnDisk,
   deleteDownloadFiles,
@@ -435,10 +440,13 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        // 3. Selected subtitles
+        // 3. Selected subtitles (Drive sidecars + cached online subtitles)
         const record3 = downloadsRef.current[driveFileId];
         if (record3) {
-          const allSubs = resolveSubtitles(movie);
+          const driveSubs = resolveSubtitles(movie);
+          const cachedOnline = await fetchCachedSubtitles(driveFileId).catch(() => []);
+          const seenSubIds = new Set(driveSubs.map((s) => s.id));
+          const allSubs = [...driveSubs, ...cachedOnline.filter((s) => !seenSubIds.has(s.id))];
           const wantedSubIds = new Set(record3.selectedSubtitleIds);
           const targetSubs = allSubs.filter((s) => wantedSubIds.has(s.id));
           const downloadedSubs: Record<string, DownloadedSubtitleFile> = {
@@ -454,6 +462,28 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
               continue;
             }
             try {
+              if (isOnlineSubtitleId(sub.id)) {
+                const cacheId = sub.cacheId ?? extractCachedSubtitleId(sub.id);
+                if (!cacheId) continue;
+                const text = await fetchCachedSubtitleText(cacheId);
+                if (!text) continue;
+                const dest = `${dir}sub_${sanitizePathSegment(sub.id)}.srt`;
+                await FileSystem.writeAsStringAsync(dest, text);
+                downloadedSubs[sub.id] = {
+                  id: sub.id,
+                  label: sub.label,
+                  lang: sub.lang,
+                  localUri: dest,
+                };
+                if (!isAborted()) {
+                  updateRecord(driveFileId, (prev) => ({
+                    ...prev,
+                    subtitles: { ...downloadedSubs },
+                  }));
+                }
+                continue;
+              }
+
               const dest = `${dir}sub_${sanitizePathSegment(sub.id)}.vtt`;
               let res = await FileSystem.downloadAsync(driveMediaUrl(sub.id), dest, {
                 headers: { Authorization: `Bearer ${token.value}` },

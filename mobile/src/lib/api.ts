@@ -3,17 +3,35 @@ import { Image, type ImageSource } from 'expo-image';
 import {
   ApiError,
   createDriveTokenManager,
+  deleteCachedSubtitleById,
   driveMediaUrl,
+  fetchCachedSubtitleContent,
+  fetchCachedSubtitlesForMovie,
   fetchLibraryData,
   type LibraryData,
 } from '@shared/api-core';
-import type { DriveToken, Movie, Progress } from '@shared/types';
+import type {
+  DriveToken,
+  Movie,
+  OnlineSubtitleCandidate,
+  OnlineSubtitleDownloadResult,
+  OnlineSubtitleSearchResult,
+  Progress,
+  SubtitleTrack,
+} from '@shared/types';
 import { clearAllDownloadsOnDisk, clearPendingDeletes, clearPendingProgress } from './downloads';
 import { supabase } from './supabase';
 
 export { ApiError, driveMediaUrl, type DriveToken, type LibraryData };
 
-async function media<T>(action: 'token' | 'sync', extra?: Record<string, unknown>): Promise<T> {
+type MediaAction =
+  | 'token'
+  | 'sync'
+  | 'subtitles_search'
+  | 'subtitles_download'
+  | 'subtitles_auto';
+
+async function media<T>(action: MediaAction, extra?: Record<string, unknown>): Promise<T> {
   const { data, error } = await supabase.functions.invoke('media', {
     body: { action, ...extra },
   });
@@ -42,6 +60,54 @@ export function syncLibrary(options?: { refreshMetadata?: boolean }) {
 
 export function fetchLibrary(): Promise<LibraryData> {
   return fetchLibraryData(supabase);
+}
+
+export function fetchCachedSubtitles(driveFileId: string): Promise<SubtitleTrack[]> {
+  return fetchCachedSubtitlesForMovie(supabase, driveFileId);
+}
+
+export function fetchCachedSubtitleText(cacheId: string): Promise<string | null> {
+  return fetchCachedSubtitleContent(supabase, cacheId);
+}
+
+export function deleteCachedSubtitle(cacheId: string): Promise<void> {
+  return deleteCachedSubtitleById(supabase, cacheId);
+}
+
+export function searchOnlineSubtitles(
+  driveFileId: string,
+  options?: { lang?: string; query?: string },
+): Promise<OnlineSubtitleSearchResult> {
+  return media<OnlineSubtitleSearchResult>('subtitles_search', {
+    driveFileId,
+    lang: options?.lang || 'en',
+    ...(options?.query?.trim() ? { query: options.query.trim() } : {}),
+  });
+}
+
+export function downloadOnlineSubtitle(
+  driveFileId: string,
+  candidate: OnlineSubtitleCandidate,
+): Promise<OnlineSubtitleDownloadResult> {
+  return media<OnlineSubtitleDownloadResult>('subtitles_download', {
+    driveFileId,
+    provider: candidate.provider,
+    providerSubId: candidate.providerSubId,
+    downloadUrl: candidate.downloadUrl,
+    lang: candidate.lang,
+    hi: candidate.hi,
+    releaseName: candidate.releaseName,
+  });
+}
+
+export function autoFetchOnlineSubtitle(
+  driveFileId: string,
+  lang = 'en',
+): Promise<OnlineSubtitleDownloadResult> {
+  return media<OnlineSubtitleDownloadResult>('subtitles_auto', {
+    driveFileId,
+    lang,
+  });
 }
 
 function toError(error: { message?: string } | Error, fallback: string): Error {

@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatEpisodeCode, isEpisode } from '@shared/catalog';
 import { resolveSubtitles } from '@shared/playback';
-import type { Movie } from '@shared/types';
+import type { Movie, SubtitleTrack } from '@shared/types';
 import { usePreferences } from '@/context/PreferencesContext';
+import { fetchCachedSubtitles } from '@/lib/api';
 import {
   estimateDownloadSize,
   formatBytes,
@@ -29,10 +30,15 @@ export function DownloadOptionsModal({
   const { colors } = usePreferences();
   const [selectedAudioIds, setSelectedAudioIds] = useState<string[]>([]);
   const [selectedSubtitleIds, setSelectedSubtitleIds] = useState<string[]>([]);
+  const [cachedOnlineSubs, setCachedOnlineSubs] = useState<SubtitleTrack[]>([]);
   const [freeBytes, setFreeBytes] = useState<number | null>(null);
 
   const audioTracks = useMemo(() => movie?.audio_tracks ?? [], [movie]);
-  const subtitles = useMemo(() => (movie ? resolveSubtitles(movie) : []), [movie]);
+  const subtitles = useMemo(() => {
+    const driveSubs = movie ? resolveSubtitles(movie) : [];
+    const seen = new Set(driveSubs.map((s) => s.id));
+    return [...driveSubs, ...cachedOnlineSubs.filter((s) => !seen.has(s.id))];
+  }, [movie, cachedOnlineSubs]);
   const initialSelectionRef = useRef(initialSelection);
   initialSelectionRef.current = initialSelection;
   const movieRef = useRef(movie);
@@ -44,10 +50,24 @@ export function DownloadOptionsModal({
     if (!movieId || !currentMovie) return;
     const init = initialSelectionRef.current;
     setSelectedAudioIds(init?.audioTrackIds ?? []);
+    setCachedOnlineSubs([]);
     setSelectedSubtitleIds(
       init?.subtitleTrackIds ?? resolveSubtitles(currentMovie).map((s) => s.id),
     );
     let active = true;
+    fetchCachedSubtitles(movieId)
+      .then((online) => {
+        if (!active || !online.length) return;
+        setCachedOnlineSubs(online);
+        if (!init) {
+          setSelectedSubtitleIds((prev) => {
+            const set = new Set(prev);
+            for (const sub of online) set.add(sub.id);
+            return [...set];
+          });
+        }
+      })
+      .catch(() => {});
     getFreeDiskStorageBytes()
       .then((bytes) => {
         if (active) setFreeBytes(bytes);
@@ -246,7 +266,7 @@ export function DownloadOptionsModal({
                             ]}
                             numberOfLines={1}
                           >
-                            {sub.label}
+                            {sub.source === 'online' ? `${sub.label} (Online)` : sub.label}
                           </Text>
                         </Pressable>
                       );
