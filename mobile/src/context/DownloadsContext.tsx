@@ -62,6 +62,7 @@ interface DownloadsContextValue {
   resumeDownload: (driveFileId: string) => void;
   cancelDownload: (driveFileId: string) => Promise<void>;
   removeDownload: (driveFileId: string) => Promise<void>;
+  removeDownloads: (driveFileIds: string[]) => Promise<void>;
   removeAllDownloads: () => Promise<void>;
 }
 
@@ -776,6 +777,48 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
     [cancelDownload],
   );
 
+  const removeDownloads = useCallback(
+    async (driveFileIds: string[]) => {
+      const ids = [...new Set(driveFileIds.filter(Boolean))];
+      if (!ids.length) return;
+
+      const activeId = runningIdRef.current;
+      const remaining: string[] = [];
+      for (const id of ids) {
+        if (activeId === id) {
+          controlActionRef.current.set(id, 'cancel');
+          try {
+            await activeResumableRef.current?.cancelAsync();
+          } catch {
+            // Ignore cancellation errors.
+          }
+        } else {
+          remaining.push(id);
+        }
+      }
+
+      if (!remaining.length) return;
+
+      const prevMap = downloadsRef.current;
+      const toDelete: string[] = [];
+      let changed = false;
+      const next = { ...prevMap };
+      for (const id of remaining) {
+        if (next[id]) {
+          delete next[id];
+          changed = true;
+        }
+        toDelete.push(id);
+      }
+
+      if (changed) {
+        commitState(next, true);
+      }
+      await Promise.allSettled(toDelete.map((id) => deleteDownloadFiles(id)));
+    },
+    [commitState],
+  );
+
   const removeAllDownloads = useCallback(async () => {
     const activeId = runningIdRef.current;
     const activeRun = activeRunPromiseRef.current;
@@ -869,6 +912,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       resumeDownload,
       cancelDownload,
       removeDownload,
+      removeDownloads,
       removeAllDownloads,
     }),
     [
@@ -886,6 +930,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       resumeDownload,
       cancelDownload,
       removeDownload,
+      removeDownloads,
       removeAllDownloads,
     ],
   );

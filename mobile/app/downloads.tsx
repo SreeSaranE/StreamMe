@@ -1,8 +1,16 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
+import { useMemo, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { formatEpisodeCode, isEpisode } from '@shared/catalog';
+import {
+  EXTRA_SEASON,
+  formatEpisodeCode,
+  groupCompletedDownloads,
+  isEpisode,
+  isExtraEpisode,
+  type DownloadedSeriesGroup,
+} from '@shared/catalog';
 import { EmptyState } from '@/components/EmptyState';
 import { PosterImage } from '@/components/PosterImage';
 import { ScreenHeader } from '@/components/ScreenHeader';
@@ -56,15 +64,28 @@ export default function DownloadsScreen() {
     resumeDownload,
     cancelDownload,
     removeDownload,
+    removeDownloads,
     removeAllDownloads,
   } = useDownloads();
   const { colors } = usePreferences();
+  const [collapsedSeries, setCollapsedSeries] = useState<Record<string, boolean>>({});
 
   const inProgress = downloadsList.filter((d) => d.status !== 'completed');
+  const completedGroups = useMemo(
+    () => groupCompletedDownloads(completedDownloads),
+    [completedDownloads],
+  );
   const subtitle =
     completedDownloads.length > 0
       ? `${completedDownloads.length} video${completedDownloads.length === 1 ? '' : 's'} · ${formatBytes(totalBytesUsed)}`
       : undefined;
+
+  const toggleSeriesCollapsed = (seriesKey: string) => {
+    setCollapsedSeries((prev) => ({
+      ...prev,
+      [seriesKey]: !prev[seriesKey],
+    }));
+  };
 
   const confirmDeleteOne = (record: DownloadRecord) => {
     Alert.alert(
@@ -76,6 +97,23 @@ export default function DownloadsScreen() {
           text: 'Delete',
           style: 'destructive',
           onPress: () => void removeDownload(record.driveFileId),
+        },
+      ],
+    );
+  };
+
+  const confirmDeleteSeries = (group: DownloadedSeriesGroup<DownloadRecord>) => {
+    const count = group.episodes.length;
+    const totalBytes = group.episodes.reduce((sum, r) => sum + (r.totalBytes || 0), 0);
+    Alert.alert(
+      'Remove series downloads?',
+      `Delete all ${count} downloaded episode${count === 1 ? '' : 's'} of "${group.name}" (${formatBytes(totalBytes)}) from this device?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: () => void removeDownloads(group.episodes.map((r) => r.driveFileId)),
         },
       ],
     );
@@ -276,83 +314,281 @@ export default function DownloadsScreen() {
           </View>
         ) : null}
 
-        {completedDownloads.length > 0 ? (
+        {completedGroups.length > 0 ? (
           <View style={styles.section}>
             <Text style={[styles.sectionLabel, { color: colors.muted }]}>Downloaded</Text>
-            <View
-              style={[
-                styles.listBox,
-                { backgroundColor: colors.surface, borderColor: colors.border },
-              ]}
-            >
-              {completedDownloads.map((record, idx) => {
-                const title = getDisplayTitle(record);
-                const subTitle = isEpisode(record.movie)
-                  ? record.movie.episode_title || record.movie.title
-                  : '';
-                const p = progress[record.driveFileId];
-                const watchPct =
-                  p && p.duration_seconds > 0
-                    ? Math.min(100, Math.round((p.position_seconds / p.duration_seconds) * 100))
-                    : 0;
+            <View style={styles.groupList}>
+              {completedGroups.map((group) => {
+                if (group.kind === 'movie') {
+                  const record = group.item;
+                  const title = getDisplayTitle(record);
+                  const subTitle = isEpisode(record.movie)
+                    ? record.movie.episode_title || record.movie.title
+                    : '';
+                  const p = progress[record.driveFileId];
+                  const watchPct =
+                    p && p.duration_seconds > 0
+                      ? Math.min(100, Math.round((p.position_seconds / p.duration_seconds) * 100))
+                      : 0;
+
+                  return (
+                    <View
+                      key={`movie:${record.driveFileId}`}
+                      style={[
+                        styles.listBox,
+                        { backgroundColor: colors.surface, borderColor: colors.border },
+                      ]}
+                    >
+                      <View style={styles.row}>
+                        <Pressable
+                          onPress={() =>
+                            router.push({
+                              pathname: '/watch/[id]',
+                              params: { id: record.driveFileId },
+                            })
+                          }
+                          style={styles.rowMain}
+                        >
+                          <View style={styles.thumb}>
+                            <PosterImage movie={record.movie} fallbackTitle={title} />
+                          </View>
+                          <View style={styles.rowBody}>
+                            <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={1}>
+                              {title}
+                            </Text>
+                            {subTitle ? (
+                              <Text style={[styles.rowSub, { color: colors.muted }]} numberOfLines={1}>
+                                {subTitle}
+                              </Text>
+                            ) : null}
+                            <Text style={[styles.rowMeta, { color: colors.muted }]} numberOfLines={1}>
+                              {getCompletedMeta(record)}
+                            </Text>
+                            {p ? (
+                              <View style={[styles.track, { backgroundColor: colors.active }]}>
+                                <View
+                                  style={[
+                                    styles.fill,
+                                    {
+                                      width: `${p.completed ? 100 : watchPct}%`,
+                                      backgroundColor: colors.text,
+                                    },
+                                  ]}
+                                />
+                              </View>
+                            ) : null}
+                          </View>
+                        </Pressable>
+
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Delete ${title}`}
+                          hitSlop={6}
+                          onPress={() => confirmDeleteOne(record)}
+                          style={styles.iconBtn}
+                        >
+                          <Ionicons name="trash-outline" size={18} color={colors.muted} />
+                        </Pressable>
+                      </View>
+                    </View>
+                  );
+                }
+
+                const seriesKey = group.name.toLowerCase();
+                const collapsed = Boolean(collapsedSeries[seriesKey]);
+                const epCount = group.episodes.length;
+                const totalBytes = group.episodes.reduce((sum, r) => sum + (r.totalBytes || 0), 0);
+                const summaryParts: string[] = [];
+                if (group.hasSeasonInfo) {
+                  const regularSeasons = group.seasons.filter(
+                    (s) => s.season !== null && s.season !== EXTRA_SEASON,
+                  );
+                  if (regularSeasons.length === 1) {
+                    summaryParts.push(regularSeasons[0].label);
+                  } else if (regularSeasons.length > 1) {
+                    summaryParts.push(`${regularSeasons.length} seasons`);
+                  }
+                }
+                const extraCount = group.episodes.filter((r) => isExtraEpisode(r.movie)).length;
+                const regularEpCount = epCount - extraCount;
+                if (regularEpCount > 0) {
+                  summaryParts.push(
+                    `${regularEpCount} episode${regularEpCount === 1 ? '' : 's'}`,
+                  );
+                }
+                if (extraCount > 0) {
+                  summaryParts.push(`${extraCount} extra${extraCount === 1 ? '' : 's'}`);
+                }
+                summaryParts.push(formatBytes(totalBytes));
 
                 return (
                   <View
-                    key={record.driveFileId}
+                    key={`series:${seriesKey}`}
                     style={[
-                      styles.row,
-                      idx > 0 ? { borderTopWidth: 1, borderTopColor: colors.border } : null,
+                      styles.listBox,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
                     ]}
                   >
-                    <Pressable
-                      onPress={() =>
-                        router.push({
-                          pathname: '/watch/[id]',
-                          params: { id: record.driveFileId },
-                        })
-                      }
-                      style={styles.rowMain}
-                    >
-                      <View style={styles.thumb}>
-                        <PosterImage movie={record.movie} fallbackTitle={title} />
-                      </View>
-                      <View style={styles.rowBody}>
-                        <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={1}>
-                          {title}
-                        </Text>
-                        {subTitle ? (
-                          <Text style={[styles.rowSub, { color: colors.muted }]} numberOfLines={1}>
-                            {subTitle}
+                    <View style={styles.seriesHeaderRow}>
+                      <Pressable
+                        accessibilityRole="button"
+                        accessibilityLabel={`${collapsed ? 'Expand' : 'Collapse'} ${group.name} downloads`}
+                        accessibilityState={{ expanded: !collapsed }}
+                        onPress={() => toggleSeriesCollapsed(seriesKey)}
+                        style={styles.seriesHeaderMain}
+                      >
+                        <View style={styles.thumb}>
+                          <PosterImage movie={group.posterItem.movie} fallbackTitle={group.name} />
+                        </View>
+                        <View style={styles.rowBody}>
+                          <Text style={[styles.rowTitle, { color: colors.text }]} numberOfLines={1}>
+                            {group.name}
                           </Text>
-                        ) : null}
-                        <Text style={[styles.rowMeta, { color: colors.muted }]} numberOfLines={1}>
-                          {getCompletedMeta(record)}
-                        </Text>
-                        {p ? (
-                          <View style={[styles.track, { backgroundColor: colors.active }]}>
-                            <View
-                              style={[
-                                styles.fill,
-                                {
-                                  width: `${p.completed ? 100 : watchPct}%`,
-                                  backgroundColor: colors.text,
-                                },
-                              ]}
-                            />
-                          </View>
-                        ) : null}
-                      </View>
-                    </Pressable>
+                          <Text style={[styles.rowMeta, { color: colors.muted }]} numberOfLines={1}>
+                            {summaryParts.join(' · ')}
+                          </Text>
+                        </View>
+                      </Pressable>
 
-                    <Pressable
-                      accessibilityRole="button"
-                      accessibilityLabel={`Delete ${title}`}
-                      hitSlop={6}
-                      onPress={() => confirmDeleteOne(record)}
-                      style={styles.iconBtn}
-                    >
-                      <Ionicons name="trash-outline" size={18} color={colors.muted} />
-                    </Pressable>
+                      <View style={styles.rowActions}>
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={`Delete all downloaded episodes of ${group.name}`}
+                          hitSlop={6}
+                          onPress={() => confirmDeleteSeries(group)}
+                          style={styles.iconBtn}
+                        >
+                          <Ionicons name="trash-outline" size={18} color={colors.muted} />
+                        </Pressable>
+
+                        <Pressable
+                          accessibilityRole="button"
+                          accessibilityLabel={collapsed ? `Expand ${group.name}` : `Collapse ${group.name}`}
+                          accessibilityState={{ expanded: !collapsed }}
+                          hitSlop={6}
+                          onPress={() => toggleSeriesCollapsed(seriesKey)}
+                          style={styles.iconBtn}
+                        >
+                          <Ionicons
+                            name={collapsed ? 'chevron-down' : 'chevron-up'}
+                            size={18}
+                            color={colors.muted}
+                          />
+                        </Pressable>
+                      </View>
+                    </View>
+
+                    {!collapsed
+                      ? group.seasons.map((seasonGroup, sIdx) => (
+                          <View key={`${seriesKey}:${seasonGroup.label || `all-${sIdx}`}`}>
+                            {seasonGroup.label ? (
+                              <View
+                                style={[
+                                  styles.seasonHeader,
+                                  {
+                                    backgroundColor: colors.bg,
+                                    borderTopColor: colors.border,
+                                  },
+                                ]}
+                              >
+                                <Text style={[styles.seasonLabel, { color: colors.muted }]}>
+                                  {seasonGroup.label}
+                                </Text>
+                                <Text style={[styles.seasonCount, { color: colors.muted }]}>
+                                  {seasonGroup.episodes.length} ep
+                                </Text>
+                              </View>
+                            ) : null}
+
+                            {seasonGroup.episodes.map((record, epIdx) => {
+                              const epTitle = record.movie.episode_title || record.movie.title;
+                              const epCode = seasonGroup.label
+                                ? record.movie.episode != null
+                                  ? `E${String(record.movie.episode).padStart(2, '0')}`
+                                  : isExtraEpisode(record.movie)
+                                    ? String(epIdx + 1).padStart(2, '0')
+                                    : formatEpisodeCode(record.movie.season, record.movie.episode)
+                                : formatEpisodeCode(record.movie.season, record.movie.episode) ||
+                                  String(epIdx + 1).padStart(2, '0');
+                              const p = progress[record.driveFileId];
+                              const watchPct =
+                                p && p.duration_seconds > 0
+                                  ? Math.min(
+                                      100,
+                                      Math.round((p.position_seconds / p.duration_seconds) * 100),
+                                    )
+                                  : 0;
+
+                              return (
+                                <View
+                                  key={record.driveFileId}
+                                  style={[
+                                    styles.episodeRow,
+                                    { borderTopWidth: 1, borderTopColor: colors.border },
+                                  ]}
+                                >
+                                  <Pressable
+                                    onPress={() =>
+                                      router.push({
+                                        pathname: '/watch/[id]',
+                                        params: { id: record.driveFileId },
+                                      })
+                                    }
+                                    style={styles.episodeMain}
+                                  >
+                                    <Text style={[styles.epCode, { color: colors.muted }]}>
+                                      {epCode || '—'}
+                                    </Text>
+                                    <View style={styles.rowBody}>
+                                      <Text
+                                        style={[styles.epTitle, { color: colors.text }]}
+                                        numberOfLines={1}
+                                      >
+                                        {epTitle}
+                                      </Text>
+                                      <Text
+                                        style={[styles.rowMeta, { color: colors.muted }]}
+                                        numberOfLines={1}
+                                      >
+                                        {getCompletedMeta(record)}
+                                      </Text>
+                                      {p ? (
+                                        <View
+                                          style={[styles.track, { backgroundColor: colors.active }]}
+                                        >
+                                          <View
+                                            style={[
+                                              styles.fill,
+                                              {
+                                                width: `${p.completed ? 100 : watchPct}%`,
+                                                backgroundColor: colors.text,
+                                              },
+                                            ]}
+                                          />
+                                        </View>
+                                      ) : null}
+                                    </View>
+                                  </Pressable>
+
+                                  <Pressable
+                                    accessibilityRole="button"
+                                    accessibilityLabel={`Delete ${getDisplayTitle(record)}`}
+                                    hitSlop={6}
+                                    onPress={() => confirmDeleteOne(record)}
+                                    style={styles.iconBtn}
+                                  >
+                                    <Ionicons
+                                      name="trash-outline"
+                                      size={17}
+                                      color={colors.muted}
+                                    />
+                                  </Pressable>
+                                </View>
+                              );
+                            })}
+                          </View>
+                        ))
+                      : null}
                   </View>
                 );
               })}
@@ -464,6 +700,64 @@ const styles = StyleSheet.create({
     borderRadius: 6,
     borderWidth: 1,
     overflow: 'hidden',
+  },
+  groupList: {
+    gap: 10,
+  },
+  seriesHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    gap: 8,
+  },
+  seriesHeaderMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    minWidth: 0,
+  },
+  seasonHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderTopWidth: 1,
+  },
+  seasonLabel: {
+    fontSize: 11,
+    fontWeight: '600',
+    textTransform: 'uppercase',
+    letterSpacing: 0.5,
+  },
+  seasonCount: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
+  },
+  episodeRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingRight: 8,
+  },
+  episodeMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    minWidth: 0,
+  },
+  epCode: {
+    fontSize: 12,
+    fontWeight: '600',
+    width: 44,
+    fontVariant: ['tabular-nums'],
+  },
+  epTitle: {
+    fontSize: 13,
+    fontWeight: '500',
   },
   row: {
     flexDirection: 'row',
