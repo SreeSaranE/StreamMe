@@ -3,7 +3,7 @@ import { router } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { groupBrowseItems } from '@shared/catalog';
+import { groupBrowseItems, groupHistoryItems } from '@shared/catalog';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { useLibrary } from '@/context/LibraryContext';
@@ -15,7 +15,7 @@ export default function BrowseScreen() {
   const { colors } = usePreferences();
 
   const historyCount = useMemo(
-    () => movies.filter((m) => Boolean(progress[m.drive_file_id])).length,
+    () => groupHistoryItems(movies, progress).length,
     [movies, progress],
   );
 

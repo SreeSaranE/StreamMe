@@ -6,6 +6,7 @@ import type { DriveToken, Movie, Progress } from '@shared/types';
 import {
   ApiError,
   deleteProgress,
+  deleteProgressGroup,
   fetchLibrary,
   getDriveToken,
   saveProgress,
@@ -44,6 +45,7 @@ interface LibraryContextValue {
   toggleFavoriteGroup: (groupMovies: Movie[]) => Promise<void>;
   recordProgress: (row: Progress) => Promise<void>;
   clearProgress: (driveFileId: string) => Promise<void>;
+  clearProgressGroup: (driveFileIds: string[]) => Promise<void>;
 }
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
@@ -442,6 +444,50 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     [queuePendingProgress],
   );
 
+  const queuePendingDeletes = useCallback(
+    (driveFileIds: string[]) =>
+      enqueuePendingOp(async () => {
+        const [pending, deletes] = await Promise.all([loadPendingProgress(), loadPendingDeletes()]);
+        let pendingChanged = false;
+        const deleteSet = new Set(deletes);
+        for (const id of driveFileIds) {
+          if (pending[id]) {
+            delete pending[id];
+            pendingChanged = true;
+          }
+          deleteSet.add(id);
+        }
+        await Promise.all([
+          pendingChanged ? savePendingProgress(pending) : Promise.resolve(),
+          deleteSet.size !== deletes.length ? savePendingDeletes([...deleteSet]) : Promise.resolve(),
+        ]);
+      }),
+    [enqueuePendingOp],
+  );
+
+  const dequeuePendingProgressAndDeletes = useCallback(
+    (driveFileIds: string[]) =>
+      enqueuePendingOp(async () => {
+        const [pending, deletes] = await Promise.all([loadPendingProgress(), loadPendingDeletes()]);
+        const idSet = new Set(driveFileIds);
+        let pendingChanged = false;
+        for (const id of idSet) {
+          if (pending[id]) {
+            delete pending[id];
+            pendingChanged = true;
+          }
+        }
+        const remainingDeletes = deletes.filter((id) => !idSet.has(id));
+        await Promise.all([
+          pendingChanged ? savePendingProgress(pending) : Promise.resolve(),
+          remainingDeletes.length !== deletes.length
+            ? savePendingDeletes(remainingDeletes)
+            : Promise.resolve(),
+        ]);
+      }),
+    [enqueuePendingOp],
+  );
+
   const clearProgress = useCallback(
     async (driveFileId: string) => {
       setProgress((prev) => {
@@ -467,6 +513,36 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       }
     },
     [queuePendingDelete, dequeuePendingProgressAndDelete],
+  );
+
+  const clearProgressGroup = useCallback(
+    async (driveFileIds: string[]) => {
+      const ids = [...new Set(driveFileIds.filter(Boolean))];
+      if (!ids.length) return;
+
+      setProgress((prev) => {
+        const next = { ...prev };
+        for (const id of ids) delete next[id];
+        return next;
+      });
+
+      if (offlineRef.current || !isConnectedRef.current) {
+        await queuePendingDeletes(ids);
+        return;
+      }
+
+      try {
+        await deleteProgressGroup(ids);
+        await dequeuePendingProgressAndDeletes(ids);
+      } catch (e) {
+        if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+          setError(e instanceof Error ? e.message : 'Failed to clear watch history.');
+          return;
+        }
+        await queuePendingDeletes(ids);
+      }
+    },
+    [queuePendingDeletes, dequeuePendingProgressAndDeletes],
   );
 
   const folders = useMemo(() => {
@@ -498,6 +574,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       toggleFavoriteGroup,
       recordProgress,
       clearProgress,
+      clearProgressGroup,
     }),
     [
       movies,
@@ -519,6 +596,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       toggleFavoriteGroup,
       recordProgress,
       clearProgress,
+      clearProgressGroup,
     ],
   );
 

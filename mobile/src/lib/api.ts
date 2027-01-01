@@ -68,6 +68,20 @@ export async function deleteProgress(driveFileId: string): Promise<void> {
   }
 }
 
+export async function deleteProgressGroup(ids: string[]): Promise<void> {
+  if (!ids.length) return;
+  for (let i = 0; i < ids.length; i += 200) {
+    const batch = ids.slice(i, i + 200);
+    const { error } = await supabase
+      .from('watch_progress')
+      .delete()
+      .in('drive_file_id', batch);
+    if (error) {
+      throw toError(error, 'Failed to clear progress');
+    }
+  }
+}
+
 export async function setFavorite(driveFileId: string, adding: boolean): Promise<void> {
   const { error } = adding
     ? await supabase.from('favorites').insert({ drive_file_id: driveFileId })

@@ -141,7 +141,8 @@ function AppGate() {
         <Stack.Screen name="folder/[name]" />
         <Stack.Screen name="collection/[name]" />
         <Stack.Screen name="series/[name]" />
-        <Stack.Screen name="history" />
+        <Stack.Screen name="history/index" />
+        <Stack.Screen name="history/[name]" />
         <Stack.Screen name="downloads" />
         <Stack.Screen name="watch/[id]" />
       </Stack>
