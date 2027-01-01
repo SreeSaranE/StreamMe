@@ -1,5 +1,3 @@
-import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -15,10 +13,8 @@ import {
 import type { Movie } from '@shared/types';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { useAuth } from '@/context/AuthContext';
-import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
-import { formatBytes } from '@/lib/downloads';
 
 const THEME_LABELS: Record<ThemeMode, string> = {
   light: 'Light',
@@ -52,7 +48,6 @@ function formatLastSynced(movies: Movie[]): string {
 export default function SettingsScreen() {
   const { session, signOut } = useAuth();
   const { movies, syncing, error, sync } = useLibrary();
-  const { completedDownloads, totalBytesUsed } = useDownloads();
   const { prefs, colors, updatePrefs } = usePreferences();
 
   const countLabel = `${movies.length} video${movies.length === 1 ? '' : 's'}`;
@@ -265,30 +260,6 @@ export default function SettingsScreen() {
               })}
             </View>
           </View>
-
-          <Pressable
-            onPress={() => router.push('/downloads')}
-            style={[styles.linkRow, { borderTopWidth: 1, borderTopColor: colors.border }]}
-          >
-            <View style={styles.linkBody}>
-              <Text style={[styles.label, { color: colors.text }]}>Downloads</Text>
-              {completedDownloads.length > 0 ? (
-                <Text style={[styles.hint, { color: colors.muted }]}>
-                  {completedDownloads.length} video{completedDownloads.length === 1 ? '' : 's'} ·{' '}
-                  {formatBytes(totalBytesUsed)}
-                </Text>
-              ) : null}
-            </View>
-            <Ionicons name="chevron-forward" size={16} color={colors.muted} />
-          </Pressable>
-
-          <Pressable
-            onPress={() => router.push('/history')}
-            style={[styles.linkRow, { borderTopWidth: 1, borderTopColor: colors.border }]}
-          >
-            <Text style={[styles.label, { color: colors.text }]}>Watch History</Text>
-            <Ionicons name="chevron-forward" size={16} color={colors.muted} />
-          </Pressable>
         </View>
 
         <Text style={[styles.sectionLabel, { color: colors.muted }]}>Account</Text>
@@ -352,17 +323,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     gap: 10,
-  },
-  linkRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 14,
-  },
-  linkBody: {
-    flex: 1,
-    minWidth: 0,
   },
   accountRow: {
     flexDirection: 'row',
