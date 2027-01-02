@@ -1,8 +1,8 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
 import type { ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { usePreferences } from '@/context/PreferencesContext';
+import { useSafeBack } from '@/lib/navigation';
 
 interface ScreenHeaderProps {
   title: string;
@@ -13,17 +13,14 @@ interface ScreenHeaderProps {
 
 export function ScreenHeader({ title, subtitle, right, onBack }: ScreenHeaderProps) {
   const { colors } = usePreferences();
+  const goBack = useSafeBack('/(tabs)');
 
   const handleBack = () => {
     if (onBack) {
       onBack();
       return;
     }
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/(tabs)');
-    }
+    goBack();
   };
 
   return (

@@ -23,6 +23,7 @@ export default function CollectionScreen() {
     movies,
     progress,
     favorites,
+    offlineMode,
     error,
     toggleFavorite,
     toggleFavoriteGroup,
@@ -51,7 +52,7 @@ export default function CollectionScreen() {
         title={title || 'Collection'}
         subtitle={meta || undefined}
         right={
-          list.length > 0 ? (
+          !offlineMode && list.length > 0 ? (
             <Pressable
               accessibilityRole="button"
               accessibilityState={{ selected: collectionLiked }}
@@ -77,7 +78,7 @@ export default function CollectionScreen() {
         list={list}
         progress={progress}
         favorites={favorites}
-        onFavorite={(m) => void toggleFavorite(m)}
+        onFavorite={offlineMode ? undefined : (m) => void toggleFavorite(m)}
         ListHeaderComponent={error ? <ErrorBanner message={error} /> : null}
         ListEmptyComponent={
           <EmptyState

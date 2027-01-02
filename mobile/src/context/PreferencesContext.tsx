@@ -6,7 +6,6 @@ import { getThemeColors, type ThemeColors } from '@/theme/colors';
 
 interface PreferencesContextValue {
   prefs: Preferences;
-  loaded: boolean;
   resolvedTheme: 'light' | 'dark';
   colors: ThemeColors;
   updatePrefs: (patch: Partial<Preferences>) => void;
@@ -17,14 +16,12 @@ const PreferencesContext = createContext<PreferencesContextValue | null>(null);
 export function PreferencesProvider({ children }: { children: ReactNode }) {
   const systemScheme = useColorScheme();
   const [prefs, setPrefs] = useState<Preferences>({ ...DEFAULT_PREFERENCES });
-  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let active = true;
     loadPreferences().then((stored) => {
       if (!active) return;
       setPrefs(stored);
-      setLoaded(true);
     });
     return () => {
       active = false;
@@ -43,8 +40,8 @@ export function PreferencesProvider({ children }: { children: ReactNode }) {
   const colors = useMemo(() => getThemeColors(resolvedTheme), [resolvedTheme]);
 
   const value = useMemo<PreferencesContextValue>(
-    () => ({ prefs, loaded, resolvedTheme, colors, updatePrefs }),
-    [prefs, loaded, resolvedTheme, colors, updatePrefs],
+    () => ({ prefs, resolvedTheme, colors, updatePrefs }),
+    [prefs, resolvedTheme, colors, updatePrefs],
   );
 
   return <PreferencesContext.Provider value={value}>{children}</PreferencesContext.Provider>;

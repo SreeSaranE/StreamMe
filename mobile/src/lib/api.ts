@@ -1,4 +1,4 @@
-import { FunctionsHttpError } from '@supabase/supabase-js';
+import { FunctionsFetchError, FunctionsHttpError } from '@supabase/supabase-js';
 import { Image, type ImageSource } from 'expo-image';
 import {
   ApiError,
@@ -23,6 +23,24 @@ import { clearAllDownloadsOnDisk, clearPendingDeletes, clearPendingProgress } fr
 import { supabase } from './supabase';
 
 export { ApiError, driveMediaUrl, type DriveToken, type LibraryData };
+
+const NETWORK_ERROR_PATTERN =
+  /failed to send a request to the edge function|network request failed|failed to fetch|load failed|networkerror|internet connection appears to be offline|timed out|abort/i;
+
+export function isNetworkError(err: unknown): boolean {
+  if (err instanceof ApiError) return false;
+  if (err instanceof FunctionsFetchError) return true;
+  if (typeof err === 'object' && err !== null && 'name' in err && err.name === 'FunctionsFetchError') {
+    return true;
+  }
+  const message =
+    err instanceof Error
+      ? err.message
+      : typeof err === 'object' && err !== null && 'message' in err && typeof err.message === 'string'
+        ? err.message
+        : '';
+  return NETWORK_ERROR_PATTERN.test(message);
+}
 
 type MediaAction =
   | 'token'

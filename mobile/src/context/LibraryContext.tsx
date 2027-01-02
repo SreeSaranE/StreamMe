@@ -9,6 +9,7 @@ import {
   deleteProgressGroup,
   fetchLibrary,
   getDriveToken,
+  isNetworkError,
   saveProgress,
   setFavorite,
   setFavoriteGroup,
@@ -23,6 +24,7 @@ import {
   savePendingProgress,
 } from '@/lib/downloads';
 import { useAuth } from './AuthContext';
+import { useDownloads } from './DownloadsContext';
 import { usePreferences } from './PreferencesContext';
 
 interface LibraryContextValue {
@@ -32,8 +34,11 @@ interface LibraryContextValue {
   folders: string[];
   driveToken: DriveToken | null;
   ready: boolean;
-  loading: boolean;
   offline: boolean;
+  offlineMode: boolean;
+  offlinePromptVisible: boolean;
+  offlinePromptDismissed: boolean;
+  offlineNotice: string;
   isConnected: boolean;
   syncing: boolean;
   denied: boolean;
@@ -41,6 +46,8 @@ interface LibraryContextValue {
   refreshDriveToken: (force?: boolean, failedToken?: string) => Promise<DriveToken>;
   sync: (refreshMetadata?: boolean) => Promise<void>;
   retry: () => void;
+  enterOfflineMode: () => void;
+  dismissOfflinePrompt: () => void;
   toggleFavorite: (movie: Movie) => Promise<void>;
   toggleFavoriteGroup: (groupMovies: Movie[]) => Promise<void>;
   recordProgress: (row: Progress) => Promise<void>;
@@ -68,17 +75,25 @@ function mergeProgressWithPending(
   return merged;
 }
 
+const STILL_OFFLINE_REFRESH_MSG =
+  'Still offline. Connect to the internet and refresh to go online.';
+const STILL_OFFLINE_RETRY_MSG = 'Still offline. Connect to the internet and try again.';
+
 export function LibraryProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
+  const { completedDownloads } = useDownloads();
   const { prefs } = usePreferences();
 
-  const [movies, setMovies] = useState<Movie[]>([]);
+  const [remoteMovies, setRemoteMovies] = useState<Movie[]>([]);
   const [progress, setProgress] = useState<Record<string, Progress>>({});
   const [favorites, setFavorites] = useState<Set<string>>(new Set());
   const [driveToken, setDriveToken] = useState<DriveToken | null>(null);
   const [ready, setReady] = useState(false);
-  const [loading, setLoading] = useState(false);
   const [offline, setOffline] = useState(false);
+  const [offlineMode, setOfflineMode] = useState(false);
+  const [offlinePromptVisible, setOfflinePromptVisible] = useState(false);
+  const [offlinePromptDismissed, setOfflinePromptDismissed] = useState(false);
+  const [offlineNotice, setOfflineNotice] = useState('');
   const [isConnected, setIsConnected] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [denied, setDenied] = useState(false);
@@ -88,8 +103,14 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const syncingRef = useRef(false);
   const flushingRef = useRef(false);
   const pendingOpChainRef = useRef<Promise<void>>(Promise.resolve());
-  const offlineRef = useRef(offline);
-  offlineRef.current = offline;
+  const readyRef = useRef(ready);
+  readyRef.current = ready;
+  const offlineModeRef = useRef(offlineMode);
+  offlineModeRef.current = offlineMode;
+  const offlinePromptDismissedRef = useRef(offlinePromptDismissed);
+  offlinePromptDismissedRef.current = offlinePromptDismissed;
+  const offlineRef = useRef(offline || offlineMode);
+  offlineRef.current = offline || offlineMode;
   const isConnectedRef = useRef(isConnected);
   isConnectedRef.current = isConnected;
   const favoritesRef = useRef(favorites);
@@ -102,6 +123,20 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const userId = session?.user?.id ?? null;
   const userIdRef = useRef(userId);
   userIdRef.current = userId;
+
+  const downloadedMovies = useMemo(() => {
+    const seen = new Set<string>();
+    const list: Movie[] = [];
+    for (const record of completedDownloads) {
+      const id = record.movie.drive_file_id;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      list.push(record.movie);
+    }
+    return list;
+  }, [completedDownloads]);
+
+  const movies = offlineMode ? downloadedMovies : remoteMovies;
 
   const enqueuePendingOp = useCallback((op: () => Promise<void>): Promise<void> => {
     const next = pendingOpChainRef.current.then(op, op);
@@ -239,8 +274,19 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       const online = connected !== false && reachable !== false;
       if (active) {
         setIsConnected(online);
+        if (online) {
+          setOfflinePromptVisible(false);
+          setOfflinePromptDismissed(false);
+          setOfflineNotice('');
+        } else if (
+          readyRef.current &&
+          !offlineModeRef.current &&
+          !offlinePromptDismissedRef.current
+        ) {
+          setOfflinePromptVisible(true);
+        }
       }
-      if (online && userIdRef.current) {
+      if (online && !offlineModeRef.current && userIdRef.current) {
         void flushPendingProgress();
       }
     };
@@ -254,7 +300,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     });
 
     const appSub = AppState.addEventListener('change', (state) => {
-      if (state === 'active' && userIdRef.current && isConnectedRef.current) {
+      if (state === 'active' && !offlineModeRef.current && userIdRef.current && isConnectedRef.current) {
         void flushPendingProgress();
       }
     });
@@ -266,13 +312,27 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     };
   }, [flushPendingProgress]);
 
+  const enterOfflineMode = useCallback(() => {
+    setOfflineMode(true);
+    setOffline(true);
+    setOfflinePromptVisible(false);
+    setOfflinePromptDismissed(false);
+    setOfflineNotice('');
+    setError('');
+  }, []);
+
+  const dismissOfflinePrompt = useCallback(() => {
+    setOfflinePromptVisible(false);
+    setOfflinePromptDismissed(true);
+  }, []);
+
   const load = useCallback(async () => {
     const [data, pending, pendingDeletes] = await Promise.all([
       fetchLibrary(),
       loadPendingProgress(),
       loadPendingDeletes(),
     ]);
-    setMovies(data.movies);
+    setRemoteMovies(data.movies);
     setProgress(mergeProgressWithPending(data.progress, pending, pendingDeletes));
     setFavorites(data.favorites);
     return data.movies;
@@ -284,28 +344,91 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       syncingRef.current = true;
       setSyncing(true);
       setError('');
+      setOfflineNotice('');
       try {
+        const net = await Network.getNetworkStateAsync().catch(() => null);
+        const netOffline =
+          net !== null && (net.isConnected === false || net.isInternetReachable === false);
+
+        if (offlineModeRef.current) {
+          if (netOffline) {
+            setIsConnected(false);
+            setOfflineNotice(STILL_OFFLINE_REFRESH_MSG);
+            return;
+          }
+          const [data, pending, pendingDeletes] = await Promise.all([
+            runStartup({
+              getDriveToken: () => refreshDriveToken(false),
+              startStreaming: () => Promise.resolve(),
+              fetchLibrary,
+            }),
+            loadPendingProgress(),
+            loadPendingDeletes(),
+          ]);
+          setRemoteMovies(data.movies);
+          setProgress(mergeProgressWithPending(data.progress, pending, pendingDeletes));
+          setFavorites(data.favorites);
+          setOffline(false);
+          setOfflineMode(false);
+          setOfflinePromptVisible(false);
+          setOfflinePromptDismissed(false);
+          setOfflineNotice('');
+          setReady(true);
+          setIsConnected(true);
+          isConnectedRef.current = true;
+          offlineModeRef.current = false;
+          offlineRef.current = false;
+          void flushPendingProgress();
+          return;
+        }
+
+        if (netOffline) {
+          setIsConnected(false);
+          setOfflinePromptVisible(true);
+          return;
+        }
+
         await syncLibrary({ refreshMetadata });
         await load();
       } catch (e) {
-        setError(e instanceof Error ? e.message : 'Sync failed.');
+        if (offlineModeRef.current) {
+          if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
+            setOfflineMode(false);
+            setReady(false);
+            setDenied(true);
+          } else if (isNetworkError(e)) {
+            setIsConnected(false);
+            setOfflineNotice(STILL_OFFLINE_REFRESH_MSG);
+          } else {
+            setOfflineNotice(e instanceof Error ? e.message : 'Could not reconnect.');
+          }
+        } else if (isNetworkError(e)) {
+          setIsConnected(false);
+          setOfflinePromptVisible(true);
+          setError('');
+        } else {
+          setError(e instanceof Error ? e.message : 'Sync failed.');
+        }
       } finally {
         syncingRef.current = false;
         setSyncing(false);
       }
     },
-    [load],
+    [flushPendingProgress, load, refreshDriveToken],
   );
 
   useEffect(() => {
     if (!userId) {
-      setMovies([]);
+      setRemoteMovies([]);
       setProgress({});
       setFavorites(new Set());
       setDriveToken(null);
       setReady(false);
-      setLoading(false);
       setOffline(false);
+      setOfflineMode(false);
+      setOfflinePromptVisible(false);
+      setOfflinePromptDismissed(false);
+      setOfflineNotice('');
       setDenied(false);
       setError('');
       void Promise.allSettled([clearPendingProgress(), clearPendingDeletes()]);
@@ -314,16 +437,30 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
 
     let cancelled = false;
     setError('');
+    setOfflineNotice('');
     setDenied(false);
     setReady(false);
-    setLoading(true);
     setOffline(false);
 
     (async () => {
-      const [pending, pendingDeletes] = await Promise.all([
+      const [pending, pendingDeletes, net] = await Promise.all([
         loadPendingProgress(),
         loadPendingDeletes(),
+        Network.getNetworkStateAsync().catch(() => null),
       ]);
+      if (cancelled) return;
+
+      if (net && (net.isConnected === false || net.isInternetReachable === false)) {
+        setProgress(pending);
+        setIsConnected(false);
+        setOffline(true);
+        setError('');
+        if (retryCount > 0) {
+          setOfflineNotice(STILL_OFFLINE_RETRY_MSG);
+        }
+        return;
+      }
+
       try {
         const data = await runStartup({
           getDriveToken: () => refreshDriveToken(false),
@@ -331,12 +468,19 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
           fetchLibrary,
         });
         if (cancelled) return;
-        setMovies(data.movies);
+        setRemoteMovies(data.movies);
         setProgress(mergeProgressWithPending(data.progress, pending, pendingDeletes));
         setFavorites(data.favorites);
         setOffline(false);
+        setOfflineMode(false);
+        setOfflinePromptVisible(false);
+        setOfflinePromptDismissed(false);
+        setOfflineNotice('');
         setReady(true);
-        setLoading(false);
+        setIsConnected(true);
+        isConnectedRef.current = true;
+        offlineModeRef.current = false;
+        offlineRef.current = false;
 
         void flushPendingProgress();
 
@@ -349,12 +493,19 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         }
       } catch (e) {
         if (cancelled) return;
-        setLoading(false);
         if (e instanceof ApiError && (e.status === 401 || e.status === 403)) {
           setDenied(true);
+        } else if (isNetworkError(e)) {
+          setProgress(pending);
+          setIsConnected(false);
+          setOffline(true);
+          setError('');
+          if (retryCount > 0) {
+            setOfflineNotice(STILL_OFFLINE_RETRY_MSG);
+          }
         } else {
           setProgress(pending);
-          setOffline(true);
+          setOffline(false);
           setError(e instanceof Error ? e.message : 'Failed to load library.');
         }
       }
@@ -368,6 +519,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const retry = useCallback(() => setRetryCount((n) => n + 1), []);
 
   const toggleFavorite = useCallback(async (movie: Movie) => {
+    if (offlineModeRef.current) return;
     const id = movie.drive_file_id;
     const adding = !favoritesRef.current.has(id);
     setFavorites((prev) => {
@@ -385,12 +537,17 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         else reverted.add(id);
         return reverted;
       });
-      setError(e instanceof Error ? e.message : 'Failed to update My List.');
+      if (isNetworkError(e)) {
+        setIsConnected(false);
+        setOfflinePromptVisible(true);
+      } else {
+        setError(e instanceof Error ? e.message : 'Failed to update My List.');
+      }
     }
   }, []);
 
   const toggleFavoriteGroup = useCallback(async (groupMovies: Movie[]) => {
-    if (!groupMovies.length) return;
+    if (offlineModeRef.current || !groupMovies.length) return;
     const ids = [...new Set(groupMovies.map((m) => m.drive_file_id))];
     const prevSnapshot = new Set(favoritesRef.current);
     const adding = !ids.every((id) => prevSnapshot.has(id));
@@ -413,7 +570,12 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         }
         return reverted;
       });
-      setError(e instanceof Error ? e.message : 'Failed to update My List.');
+      if (isNetworkError(e)) {
+        setIsConnected(false);
+        setOfflinePromptVisible(true);
+      } else {
+        setError(e instanceof Error ? e.message : 'Failed to update My List.');
+      }
     }
   }, []);
 
@@ -561,8 +723,11 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       folders,
       driveToken,
       ready,
-      loading,
-      offline,
+      offline: offline || offlineMode,
+      offlineMode,
+      offlinePromptVisible,
+      offlinePromptDismissed,
+      offlineNotice,
       isConnected,
       syncing,
       denied,
@@ -570,6 +735,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       refreshDriveToken,
       sync,
       retry,
+      enterOfflineMode,
+      dismissOfflinePrompt,
       toggleFavorite,
       toggleFavoriteGroup,
       recordProgress,
@@ -583,8 +750,11 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       folders,
       driveToken,
       ready,
-      loading,
       offline,
+      offlineMode,
+      offlinePromptVisible,
+      offlinePromptDismissed,
+      offlineNotice,
       isConnected,
       syncing,
       denied,
@@ -592,6 +762,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       refreshDriveToken,
       sync,
       retry,
+      enterOfflineMode,
+      dismissOfflinePrompt,
       toggleFavorite,
       toggleFavoriteGroup,
       recordProgress,

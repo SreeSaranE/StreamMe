@@ -8,14 +8,15 @@ import { ScreenHeader } from '@/components/ScreenHeader';
 import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
-import { decodeParam } from '@/lib/navigation';
+import { decodeParam, useSafeBack } from '@/lib/navigation';
 
 export default function WatchScreen() {
   const { id } = useLocalSearchParams<{ id?: string | string[] }>();
   const fileId = decodeParam(id);
-  const { movies, progress, favorites, ready } = useLibrary();
+  const { movies, progress, favorites } = useLibrary();
   const { completedDownloads, getCompletedDownload } = useDownloads();
   const { prefs, colors } = usePreferences();
+  const goBack = useSafeBack('/(tabs)');
 
   const movie =
     movies.find((m) => m.drive_file_id === fileId) ?? getCompletedDownload(fileId)?.movie;
@@ -32,8 +33,8 @@ export default function WatchScreen() {
           <EmptyState
             title="Video not found"
             message="This item is no longer available in your library."
-            actionLabel={ready ? 'Back to Home' : 'Back to Downloads'}
-            onAction={() => router.replace(ready ? '/(tabs)' : '/downloads')}
+            actionLabel="Back to Home"
+            onAction={() => router.replace('/(tabs)')}
           />
         </View>
       </SafeAreaView>
@@ -52,13 +53,7 @@ export default function WatchScreen() {
         onSelectMovie={(next) =>
           router.replace({ pathname: '/watch/[id]', params: { id: next.drive_file_id } })
         }
-        onClose={() => {
-          if (router.canGoBack()) {
-            router.back();
-          } else {
-            router.replace(ready ? '/(tabs)' : '/downloads');
-          }
-        }}
+        onClose={goBack}
       />
     </View>
   );
