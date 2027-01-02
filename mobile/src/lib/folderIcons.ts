@@ -1,7 +1,7 @@
 import type { Ionicons } from '@expo/vector-icons';
 import { resolveFolderIcon, type FolderIconKey } from '@shared/folder-icons';
 
-export const FOLDER_IONICONS: Record<FolderIconKey, keyof typeof Ionicons.glyphMap> = {
+const FOLDER_IONICONS: Record<FolderIconKey, keyof typeof Ionicons.glyphMap> = {
   folder: 'folder-outline',
   movies: 'film-outline',
   hollywood: 'star-outline',

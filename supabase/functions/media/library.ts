@@ -548,7 +548,7 @@ export interface ComparableMovieRow {
   episode_title: string | null;
 }
 
-export interface ComparableSeriesRow {
+interface ComparableSeriesRow {
   series_key: string;
   name: string;
   poster_url: string | null;

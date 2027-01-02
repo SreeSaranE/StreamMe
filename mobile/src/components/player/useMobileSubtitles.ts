@@ -14,6 +14,7 @@ import {
   downloadOnlineSubtitle,
   fetchCachedSubtitles,
   fetchCachedSubtitleText,
+  isNetworkError,
   searchOnlineSubtitles,
 } from '@/lib/api';
 import type { DownloadedSubtitleFile } from '@/lib/downloads';
@@ -92,11 +93,6 @@ export function useMobileSubtitles({
   const [onlineConfigured, setOnlineConfigured] = useState<boolean | null>(null);
   const [onlineSearched, setOnlineSearched] = useState(false);
   const [onlineError, setOnlineError] = useState('');
-
-  const activeSub = useMemo(
-    () => availableSubtitles.find((s) => s.id === selectedSubId) ?? null,
-    [availableSubtitles, selectedSubId],
-  );
 
   // Reset per-movie subtitle state when switching videos.
   useEffect(() => {
@@ -298,7 +294,13 @@ export function useMobileSubtitles({
       } catch (e) {
         if (activeMovieIdRef.current !== movieId) return;
         setOnlineCandidates([]);
-        setOnlineError(e instanceof Error ? e.message : 'Subtitle search failed.');
+        setOnlineError(
+          isNetworkError(e)
+            ? "You're offline. Connect to the internet to search subtitles."
+            : e instanceof Error
+              ? e.message
+              : 'Subtitle search failed.',
+        );
       } finally {
         if (activeMovieIdRef.current === movieId) setSearching(false);
       }
@@ -333,7 +335,13 @@ export function useMobileSubtitles({
         return true;
       } catch (e) {
         if (activeMovieIdRef.current !== movieId) return false;
-        setOnlineError(e instanceof Error ? e.message : 'Could not download subtitle.');
+        setOnlineError(
+          isNetworkError(e)
+            ? "You're offline. Connect to the internet to download subtitles."
+            : e instanceof Error
+              ? e.message
+              : 'Could not download subtitle.',
+        );
         return false;
       } finally {
         if (activeMovieIdRef.current === movieId) setDownloadingSubId(null);
@@ -356,7 +364,13 @@ export function useMobileSubtitles({
         setSelectedSubId((prev) => (prev === track.id ? null : prev));
       } catch (e) {
         if (activeMovieIdRef.current !== movieId) return;
-        setOnlineError(e instanceof Error ? e.message : 'Could not remove subtitle.');
+        setOnlineError(
+          isNetworkError(e)
+            ? "You're offline. Connect to the internet to remove subtitles."
+            : e instanceof Error
+              ? e.message
+              : 'Could not remove subtitle.',
+        );
       }
     },
     [movie.drive_file_id],
@@ -366,7 +380,6 @@ export function useMobileSubtitles({
     availableSubtitles,
     selectedSubId,
     cues,
-    activeSub,
     selectSubtitle,
     searchLang,
     setSearchLang,

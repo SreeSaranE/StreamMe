@@ -102,6 +102,26 @@ export interface Progress {
 export interface DriveToken {
   value: string;
   expiresAt: number;
+  isAdmin?: boolean;
+}
+
+export interface LibraryStats {
+  movieCount: number;
+  seriesCount: number;
+  episodeCount: number;
+  extraCount: number;
+  totalVideos: number;
+}
+
+export interface SubtitleAuditItem {
+  movie: Movie;
+  kind: 'movie' | 'episode';
+  displayTitle: string;
+  subtitle: string;
+  driveSubtitles: SubtitleTrack[];
+  onlineSubtitles: SubtitleTrack[];
+  totalSubtitles: number;
+  hasSubtitles: boolean;
 }
 
 export type ThemeMode = 'system' | 'dark' | 'light';

@@ -93,13 +93,17 @@ You need Node 22 or newer, and free Google Cloud, Supabase and Cloudflare accoun
 1. Create a project at <https://supabase.com>.
 2. **Authentication → Sign In / Providers**: enable **Google** with the client ID and secret
    from step 1.5. **Disable the Email provider.**
-3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, `supabase/migrations/20261226000000_tmdb_metadata.sql`, `supabase/migrations/20261226000001_user_limit_5.sql`, `supabase/migrations/20261226000002_multi_tracks.sql`, `supabase/migrations/20261226000003_franchises_and_series.sql`, `supabase/migrations/20261230000000_normalize_series.sql`, `supabase/migrations/20261230000001_movies_available_index.sql`, `supabase/migrations/20261230000002_drop_subtitle_file_id.sql`, then `supabase/migrations/20270101000000_online_subtitles.sql`.
-4. In the SQL editor, add up to 5 people (lowercase Google addresses):
+3. **SQL Editor**: run `supabase/migrations/20261224000000_init.sql`, `supabase/migrations/20261226000000_tmdb_metadata.sql`, `supabase/migrations/20261226000001_user_limit_5.sql`, `supabase/migrations/20261226000002_multi_tracks.sql`, `supabase/migrations/20261226000003_franchises_and_series.sql`, `supabase/migrations/20261230000000_normalize_series.sql`, `supabase/migrations/20261230000001_movies_available_index.sql`, `supabase/migrations/20261230000002_drop_subtitle_file_id.sql`, `supabase/migrations/20270101000000_online_subtitles.sql`, then `supabase/migrations/20270101000001_admin_users.sql`.
+4. In the SQL editor, add up to 5 people (lowercase Google addresses). New users default to `is_admin = false`; promote admins directly in the DB:
 
    ```sql
    insert into public.allowed_users (email) values
      ('you@gmail.com'),
      ('family@gmail.com');
+
+   update public.allowed_users
+     set is_admin = true
+     where email = 'you@gmail.com';
    ```
 
 5. Deploy the function:
@@ -173,11 +177,12 @@ An isolated Expo SDK 58 app lives in `mobile/` and shares pure TypeScript types,
 - Add videos to `media` (top-level subfolders become sidebar links and Home rows). The library rescans when opened based on your auto-sync setting (`10m` / `30m` / `Off`, default `10m`), or when you tap **Refresh**.
 - Franchises (collections): group 2+ sequels inside a subfolder, e.g. `media/Movies/How to Train Your Dragon/HTTYD (2010).mp4` → collapses into one collection card sorted by year (single-movie subfolders stay standalone).
 - Web series: put episodes inside `media/Series/<Show Name>/Season 1/<Show> S01E01.mp4` (works with or without a `Season` subfolder if filenames use `S01E01`/`1x01`). TMDB fetches show poster & overview once per series.
-- Pages & routes: `/` (Home), `/mylist`, `/history`, `/folder/:name`, `/collection/:name`, `/series/:name`, `/search?q=...`, `/watch/:id` (full-stage player), and `/settings` (click your email row at the bottom of the sidebar).
-- Settings (`/settings`) is the single place for theme (`Light` / `Dark` / `System`), playback defaults (resume, auto-play next, auto-subtitles, subtitle size, skip interval, default speed), Drive sync (manual and auto-sync interval), and **Sign out**.
-- Player shortcuts: `Space`/`K` (play/pause), `←`/`→` (skip by your configured interval), `M` (mute), `C` (subtitles), `F` (fullscreen), `Esc` (back).
+- Pages & routes: `/` (Home), `/mylist`, `/history`, `/history/:name` (grouped series watch history), `/folder/:name`, `/collection/:name`, `/series/:name`, `/search?q=...` (press `/` or `Cmd/Ctrl+K` to focus search), `/watch/:id` (player), `/settings` (account row at the bottom of the sidebar), and `/admin` (**Administration**, shown between Refresh and your email only for `is_admin` users).
+- Settings (`/settings`) controls theme (`Light` / `Dark` / `System`), playback defaults (resume, auto-play next, auto-subtitles, subtitle size, skip interval, default speed), and **Sign out**.
+- Administration (`/admin`, admin users only) shows media counts (movies, series, episodes), library maintenance (Google Drive sync, TMDB metadata refresh, auto-sync interval), and a subtitle audit where you can filter missing/cached items or by series, batch-download missing subtitles, run a manual per-item search, download cached online subtitles locally with Drive-matching sidecar filenames, delete cached rows, or run **Clean up redundant cache** to remove cached online subtitles already present in Drive.
+- Player shortcuts: `Space`/`K` (play/pause), `←`/`→` or `J`/`L` (skip by your configured interval), `0–9` (jump 0%–90%), `↑`/`↓` (volume), `<`/`>` (speed), `M` (mute), `C` (subtitles), `F` (fullscreen), `Shift+N` (next), `?` (shortcuts), and `Esc` (close menu / back). Series episodes also have an in-player **Episodes** drawer, and subtitle size (`S`/`M`/`L`) is adjustable directly from the **CC** menu.
 - Poster: auto-fetched from TMDB when `TMDB_TOKEN` is set (and descriptions too). A sidecar image with the same name, such as `Arrival (2016).jpg` beside `Arrival (2016).mp4`, overrides TMDB.
-- Subtitles: add one or more sidecar files next to the video, such as `Arrival (2016).en.srt`, `Arrival (2016).en.sdh.srt`, or `Arrival (2016).hi.srt` (`.vtt` also works). When no sidecar exists and `SUBDL_API_KEY` (or `OPENSUBTITLES_API_KEY`) is configured, the player auto-fetches English subtitles on play (cached in Supabase Postgres for all users) and lets you search/download/remove other languages or releases from the **CC** menu.
+- Subtitles: add one or more sidecar files next to the video, such as `Arrival (2016).en.srt`, `Arrival (2016).en.sdh.srt`, or `Arrival (2016).hi.srt` (`.vtt` also works). When no sidecar exists and `SUBDL_API_KEY` (or `OPENSUBTITLES_API_KEY`) is configured, the player auto-fetches English subtitles on play (cached in Supabase Postgres for all users) and lets you search, download, save locally (named to match Drive sidecar conventions), or remove cached subtitles from the **CC** menu.
 - Audio tracks: put alternate language audio sidecars next to the video, such as `Arrival (2016).hi.m4a` (`.aac`, `.mp3`, `.ogg`, `.opus` also work). Works across Chrome, Firefox, Edge, and Safari; embedded multi-audio inside an MP4 is also selectable natively in Safari.
 - Your position is saved every 10 seconds and when you pause, seek or leave.
 - Font & weights are configured in one file: `src/typography.ts` (automatically injected into `index.html` and CSS variables).

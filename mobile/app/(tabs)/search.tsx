@@ -6,12 +6,24 @@ import { groupBrowseItems } from '@shared/catalog';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { BrowseGrid } from '@/components/MovieCard';
+import { OfflineBanner, useHasOfflineBanner } from '@/components/OfflineBanner';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
 
 export default function SearchScreen() {
-  const { movies, progress, favorites, error, toggleFavorite, toggleFavoriteGroup } = useLibrary();
+  const {
+    movies,
+    progress,
+    favorites,
+    offlineMode,
+    syncing,
+    error,
+    sync,
+    toggleFavorite,
+    toggleFavoriteGroup,
+  } = useLibrary();
   const { colors } = usePreferences();
+  const showOfflineBanner = useHasOfflineBanner();
   const [query, setQuery] = useState('');
 
   const trimmed = query.trim();
@@ -68,14 +80,27 @@ export default function SearchScreen() {
         items={items}
         progress={progress}
         favorites={favorites}
-        onFavorite={(m) => void toggleFavorite(m)}
-        onFavoriteGroup={(group) => void toggleFavoriteGroup(group)}
-        ListHeaderComponent={error ? <ErrorBanner message={error} /> : null}
+        onFavorite={offlineMode ? undefined : (m) => void toggleFavorite(m)}
+        onFavoriteGroup={offlineMode ? undefined : (group) => void toggleFavoriteGroup(group)}
+        refreshing={syncing}
+        onRefresh={() => void sync(false)}
+        ListHeaderComponent={
+          showOfflineBanner || error ? (
+            <View style={styles.header}>
+              <OfflineBanner />
+              {error ? <ErrorBanner message={error} /> : null}
+            </View>
+          ) : null
+        }
         ListEmptyComponent={
           !trimmed ? (
             <EmptyState
               title="Search your library"
-              message="Type a movie title, series, collection, folder, or year above."
+              message={
+                offlineMode
+                  ? 'Search downloaded movies, series, collections, or folders.'
+                  : 'Type a movie title, series, collection, folder, or year above.'
+              }
             />
           ) : (
             <EmptyState
@@ -118,5 +143,8 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     paddingVertical: 0,
+  },
+  header: {
+    gap: 10,
   },
 });

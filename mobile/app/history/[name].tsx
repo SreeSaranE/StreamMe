@@ -10,7 +10,7 @@ import { ErrorBanner } from '@/components/ErrorBanner';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
-import { decodeParam, encodeParam } from '@/lib/navigation';
+import { decodeParam, encodeParam, useSafeBack } from '@/lib/navigation';
 
 export default function SeriesHistoryScreen() {
   const { name } = useLocalSearchParams<{ name?: string | string[] }>();
@@ -19,6 +19,7 @@ export default function SeriesHistoryScreen() {
     movies,
     progress,
     favorites,
+    offlineMode,
     error,
     toggleFavorite,
     clearProgress,
@@ -49,13 +50,7 @@ export default function SeriesHistoryScreen() {
     );
   };
 
-  const handleBackToHistory = () => {
-    if (router.canGoBack()) {
-      router.back();
-    } else {
-      router.replace('/history');
-    }
-  };
+  const handleBackToHistory = useSafeBack('/history');
 
   const headerRight =
     episodes.length > 0 ? (
@@ -182,21 +177,23 @@ export default function SeriesHistoryScreen() {
                     <Ionicons name="close" size={16} color={colors.muted} />
                   </Pressable>
 
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      liked ? `Remove ${epTitle} from My List` : `Add ${epTitle} to My List`
-                    }
-                    hitSlop={6}
-                    onPress={() => void toggleFavorite(ep)}
-                    style={styles.epIconBtn}
-                  >
-                    <Ionicons
-                      name={liked ? 'heart' : 'heart-outline'}
-                      size={16}
-                      color={liked ? colors.text : colors.muted}
-                    />
-                  </Pressable>
+                  {!offlineMode ? (
+                    <Pressable
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        liked ? `Remove ${epTitle} from My List` : `Add ${epTitle} to My List`
+                      }
+                      hitSlop={6}
+                      onPress={() => void toggleFavorite(ep)}
+                      style={styles.epIconBtn}
+                    >
+                      <Ionicons
+                        name={liked ? 'heart' : 'heart-outline'}
+                        size={16}
+                        color={liked ? colors.text : colors.muted}
+                      />
+                    </Pressable>
+                  ) : null}
                 </View>
               );
             })}

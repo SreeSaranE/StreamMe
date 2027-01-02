@@ -612,4 +612,83 @@ describe('cached subtitle helpers', () => {
     };
     expect(await fetchCachedSubtitlesForMovie(missingClient, 'file-1')).toEqual([]);
   });
+
+  it('preserves isAdmin on getDriveToken only when returned as a boolean', async () => {
+    vi.resetModules();
+    invokeMock.mockReset();
+    const expiresAt = Date.now() + 3.6e6;
+    invokeMock
+      .mockResolvedValueOnce({ data: { accessToken: 'tok-a', expiresAt, isAdmin: true }, error: null })
+      .mockResolvedValueOnce({ data: { accessToken: 'tok-b', expiresAt, isAdmin: false }, error: null });
+
+    const { getDriveToken } = await import('../src/api.ts');
+    expect(await getDriveToken()).toEqual({ value: 'tok-a', expiresAt, isAdmin: true });
+    expect(await getDriveToken(true, 'tok-a')).toEqual({ value: 'tok-b', expiresAt, isAdmin: false });
+  });
+
+  it('fetchAllCachedSubtitlesMeta paginates, groups by movie, and handles missing table', async () => {
+    const { fetchAllCachedSubtitlesMeta } = await import('../shared/api-core.ts');
+
+    const page1 = Array.from({ length: 1000 }, (_, i) => ({
+      id: `id-${i}`,
+      drive_file_id: i % 2 === 0 ? 'm1' : 'm2',
+      lang: 'en',
+      label: 'English',
+      provider: 'subdl' as const,
+      provider_sub_id: `sub-${i}`,
+      release_name: null,
+    }));
+    const page2 = [
+      {
+        id: 'id-1000',
+        drive_file_id: 'm3',
+        lang: 'hi',
+        label: 'Hindi',
+        provider: 'opensubtitles' as const,
+        provider_sub_id: 'sub-1000',
+        release_name: 'Rel',
+      },
+    ];
+
+    const rangeMock = vi
+      .fn()
+      .mockResolvedValueOnce({ data: page1, error: null })
+      .mockResolvedValueOnce({ data: page2, error: null });
+
+    const client = {
+      from: vi.fn((table: string) => {
+        expect(table).toBe('cached_subtitles');
+        return {
+          select: vi.fn((cols: string) => {
+            expect(cols).not.toContain('content');
+            return {
+              order: vi.fn(() => ({
+                order: vi.fn(() => ({ range: rangeMock })),
+              })),
+            };
+          }),
+        };
+      }),
+    };
+
+    const grouped = await fetchAllCachedSubtitlesMeta(client);
+    expect(rangeMock).toHaveBeenCalledTimes(2);
+    expect(grouped.m1).toHaveLength(500);
+    expect(grouped.m2).toHaveLength(500);
+    expect(grouped.m3).toHaveLength(1);
+    expect(grouped.m3[0].id).toBe('online:id-1000');
+
+    const missingClient = {
+      from: vi.fn(() => ({
+        select: vi.fn(() => ({
+          order: vi.fn(() => ({
+            order: vi.fn(() => ({
+              range: vi.fn().mockResolvedValueOnce({ data: null, error: { code: '42P01' } }),
+            })),
+          })),
+        })),
+      })),
+    };
+    expect(await fetchAllCachedSubtitlesMeta(missingClient)).toEqual({});
+  });
 });

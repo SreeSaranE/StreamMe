@@ -810,14 +810,20 @@ Deno.serve(async (req) => {
       return reply({ error: 'Sign in required' }, 401);
     }
     const { data: allowed, error } = await db.from('allowed_users')
-      .select('email').eq('email', user.email.toLowerCase()).maybeSingle();
+      .select('email, is_admin').eq('email', user.email.toLowerCase()).maybeSingle();
     if (error) throw error;
     if (!allowed) return reply({ error: 'This account is not authorized' }, 403);
+    const isAdmin = Boolean(allowed.is_admin);
 
     const body = await req.json();
     const { action, force, refreshMetadata } = body;
-    if (action === 'token') return reply(await driveToken(Boolean(force)));
-    if (action === 'sync') return reply({ count: await sync(Boolean(refreshMetadata)) });
+    if (action === 'token') return reply({ ...(await driveToken(Boolean(force))), isAdmin });
+    if (action === 'sync') {
+      if (Boolean(refreshMetadata) && !isAdmin) {
+        return reply({ error: 'Admin access required' }, 403);
+      }
+      return reply({ count: await sync(Boolean(refreshMetadata)) });
+    }
     if (action === 'subtitles_search') {
       const driveFileId = typeof body.driveFileId === 'string' ? body.driveFileId : '';
       const lang = typeof body.lang === 'string' ? body.lang : 'en';

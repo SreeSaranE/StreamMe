@@ -1,5 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Redirect, router } from 'expo-router';
+import { router } from 'expo-router';
 import { useMemo } from 'react';
 import {
   ActivityIndicator,
@@ -21,6 +21,7 @@ import {
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { BrowseRow, MovieRow } from '@/components/MovieCard';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
@@ -32,7 +33,7 @@ export default function HomeScreen() {
     progress,
     favorites,
     folders,
-    ready,
+    offlineMode,
     syncing,
     error,
     sync,
@@ -79,14 +80,10 @@ export default function HomeScreen() {
 
   const hasVisibleRows =
     continuing.length > 0 ||
-    recentlyAdded.length > 0 ||
-    myListItems.length > 0 ||
+    (!offlineMode && recentlyAdded.length > 0) ||
+    (!offlineMode && myListItems.length > 0) ||
     folderRows.some((r) => r.items.length > 0) ||
     rootItems.length > 0;
-
-  if (!ready) {
-    return <Redirect href="/downloads" />;
-  }
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]} edges={['top']}>
@@ -141,6 +138,8 @@ export default function HomeScreen() {
           />
         }
       >
+        <OfflineBanner style={styles.bannerInset} />
+
         {error ? (
           <View style={styles.padded}>
             <ErrorBanner message={error} />
@@ -149,13 +148,23 @@ export default function HomeScreen() {
 
         {!movies.length && !syncing ? (
           <View style={styles.padded}>
-            <EmptyState
-              title="No videos yet"
-              message="Add files to your Drive media folder."
-              actionLabel="Sync library"
-              primary
-              onAction={() => void sync(false)}
-            />
+            {offlineMode ? (
+              <EmptyState
+                title="No downloaded videos"
+                message="Downloaded movies and episodes appear here in Offline Mode. Pull to refresh when you're back online."
+                actionLabel="Refresh"
+                primary
+                onAction={() => void sync(false)}
+              />
+            ) : (
+              <EmptyState
+                title="No videos yet"
+                message="Add files to your Drive media folder."
+                actionLabel="Sync library"
+                primary
+                onAction={() => void sync(false)}
+              />
+            )}
           </View>
         ) : hasVisibleRows ? (
           <>
@@ -164,25 +173,29 @@ export default function HomeScreen() {
               list={continuing}
               progress={progress}
               favorites={favorites}
-              onFavorite={(m) => void toggleFavorite(m)}
+              onFavorite={offlineMode ? undefined : (m) => void toggleFavorite(m)}
               onClearProgress={(id) => void clearProgress(id)}
             />
-            <BrowseRow
-              title="Recently Added"
-              items={recentlyAdded}
-              progress={progress}
-              favorites={favorites}
-              onFavorite={(m) => void toggleFavorite(m)}
-              onFavoriteGroup={(group) => void toggleFavoriteGroup(group)}
-            />
-            <BrowseRow
-              title="My List"
-              items={myListItems}
-              progress={progress}
-              favorites={favorites}
-              onFavorite={(m) => void toggleFavorite(m)}
-              onFavoriteGroup={(group) => void toggleFavoriteGroup(group)}
-            />
+            {!offlineMode ? (
+              <BrowseRow
+                title="Recently Added"
+                items={recentlyAdded}
+                progress={progress}
+                favorites={favorites}
+                onFavorite={(m) => void toggleFavorite(m)}
+                onFavoriteGroup={(group) => void toggleFavoriteGroup(group)}
+              />
+            ) : null}
+            {!offlineMode ? (
+              <BrowseRow
+                title="My List"
+                items={myListItems}
+                progress={progress}
+                favorites={favorites}
+                onFavorite={(m) => void toggleFavorite(m)}
+                onFavoriteGroup={(group) => void toggleFavoriteGroup(group)}
+              />
+            ) : null}
             {folderRows.map(({ folder, items }) => (
               <BrowseRow
                 key={folder}
@@ -190,8 +203,10 @@ export default function HomeScreen() {
                 items={items}
                 progress={progress}
                 favorites={favorites}
-                onFavorite={(m) => void toggleFavorite(m)}
-                onFavoriteGroup={(group) => void toggleFavoriteGroup(group)}
+                onFavorite={offlineMode ? undefined : (m) => void toggleFavorite(m)}
+                onFavoriteGroup={
+                  offlineMode ? undefined : (group) => void toggleFavoriteGroup(group)
+                }
                 onPressHeader={() =>
                   router.push({
                     pathname: '/folder/[name]',
@@ -205,8 +220,8 @@ export default function HomeScreen() {
               items={rootItems}
               progress={progress}
               favorites={favorites}
-              onFavorite={(m) => void toggleFavorite(m)}
-              onFavoriteGroup={(group) => void toggleFavoriteGroup(group)}
+              onFavorite={offlineMode ? undefined : (m) => void toggleFavorite(m)}
+              onFavoriteGroup={offlineMode ? undefined : (group) => void toggleFavoriteGroup(group)}
             />
           </>
         ) : (
@@ -266,5 +281,8 @@ const styles = StyleSheet.create({
   },
   padded: {
     paddingHorizontal: 16,
+  },
+  bannerInset: {
+    marginHorizontal: 16,
   },
 });

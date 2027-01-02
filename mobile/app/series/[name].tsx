@@ -20,6 +20,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { PosterImage } from '@/components/PosterImage';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { AnimatedPaneTransition } from '@/components/ui/AnimatedPaneTransition';
 import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
@@ -33,6 +34,7 @@ export default function SeriesScreen() {
     movies,
     progress,
     favorites,
+    offlineMode,
     error,
     toggleFavorite,
     toggleFavoriteGroup,
@@ -51,6 +53,7 @@ export default function SeriesScreen() {
   const handleEpisodeDownload = (ep: Movie) => {
     const rec = getDownload(ep.drive_file_id);
     if (!rec) {
+      if (offlineMode) return;
       openDownloadModal(ep);
       return;
     }
@@ -228,23 +231,25 @@ export default function SeriesScreen() {
                   </Text>
                 </Pressable>
               ) : null}
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: seriesLiked }}
-                onPress={() => void toggleFavoriteGroup(episodes)}
-                style={[
-                  styles.ctaBtn,
-                  seriesLiked
-                    ? { backgroundColor: colors.invBg, borderColor: colors.invBg }
-                    : { backgroundColor: 'transparent', borderColor: colors.borderStrong },
-                ]}
-              >
-                <Text
-                  style={[styles.ctaText, { color: seriesLiked ? colors.invFg : colors.text }]}
+              {!offlineMode ? (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: seriesLiked }}
+                  onPress={() => void toggleFavoriteGroup(episodes)}
+                  style={[
+                    styles.ctaBtn,
+                    seriesLiked
+                      ? { backgroundColor: colors.invBg, borderColor: colors.invBg }
+                      : { backgroundColor: 'transparent', borderColor: colors.borderStrong },
+                  ]}
                 >
-                  {seriesLiked ? 'In My List' : 'My List'}
-                </Text>
-              </Pressable>
+                  <Text
+                    style={[styles.ctaText, { color: seriesLiked ? colors.invFg : colors.text }]}
+                  >
+                    {seriesLiked ? 'In My List' : 'My List'}
+                  </Text>
+                </Pressable>
+              ) : null}
             </View>
           </View>
         </View>
@@ -281,6 +286,10 @@ export default function SeriesScreen() {
           </ScrollView>
         ) : null}
 
+        <AnimatedPaneTransition
+          transitionKey={activeSeason}
+          orderIndex={Math.max(0, seasons.indexOf(activeSeason))}
+        >
         <View
           style={[
             styles.epList,
@@ -444,25 +453,28 @@ export default function SeriesScreen() {
                   ) : null}
                 </Pressable>
 
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel={
-                    liked ? `Remove ${ep.title} from My List` : `Add ${ep.title} to My List`
-                  }
-                  hitSlop={6}
-                  onPress={() => void toggleFavorite(ep)}
-                  style={styles.epIconBtn}
-                >
-                  <Ionicons
-                    name={liked ? 'heart' : 'heart-outline'}
-                    size={16}
-                    color={liked ? colors.text : colors.muted}
-                  />
-                </Pressable>
+                {!offlineMode ? (
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      liked ? `Remove ${ep.title} from My List` : `Add ${ep.title} to My List`
+                    }
+                    hitSlop={6}
+                    onPress={() => void toggleFavorite(ep)}
+                    style={styles.epIconBtn}
+                  >
+                    <Ionicons
+                      name={liked ? 'heart' : 'heart-outline'}
+                      size={16}
+                      color={liked ? colors.text : colors.muted}
+                    />
+                  </Pressable>
+                ) : null}
               </View>
             );
           })}
         </View>
+        </AnimatedPaneTransition>
       </ScrollView>
     </SafeAreaView>
   );

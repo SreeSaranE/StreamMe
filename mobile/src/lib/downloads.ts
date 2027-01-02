@@ -2,12 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
 import type { Movie, Progress } from '@shared/types';
 
-export const DOWNLOADS_STORAGE_KEY = 'streamme:downloads:v1';
-export const PENDING_PROGRESS_STORAGE_KEY = 'streamme:pendingProgress:v1';
-export const PENDING_DELETES_STORAGE_KEY = 'streamme:pendingDeletes:v1';
+const DOWNLOADS_STORAGE_KEY = 'streamme:downloads:v1';
+const PENDING_PROGRESS_STORAGE_KEY = 'streamme:pendingProgress:v1';
+const PENDING_DELETES_STORAGE_KEY = 'streamme:pendingDeletes:v1';
 export const STORAGE_SAFETY_BUFFER_BYTES = 100 * 1024 * 1024; // 100 MB
 
-export type DownloadStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'error';
+type DownloadStatus = 'queued' | 'downloading' | 'paused' | 'completed' | 'error';
 
 export interface DownloadSelection {
   audioTrackIds: string[];
@@ -49,7 +49,7 @@ export interface DownloadRecord {
   completedAt?: string;
 }
 
-export function getDownloadsRootDir(): string {
+function getDownloadsRootDir(): string {
   return `${FileSystem.documentDirectory ?? ''}downloads/`;
 }
 

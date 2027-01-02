@@ -35,9 +35,12 @@ export type AudioChoice =
 export interface PlayerProps {
   movie: Movie;
   movies: Movie[];
+  progress: Record<string, Progress>;
   saved?: Progress;
   isFavorite: boolean;
   prefs: Preferences;
+  onUpdatePrefs: (patch: Partial<Preferences>) => void;
+  onNotify: (message: string) => void;
   onProgress: (p: Progress) => void;
   onClearProgress: (driveFileId: string) => void;
   onFavorite: (m: Movie) => void;

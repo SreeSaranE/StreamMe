@@ -5,7 +5,6 @@ import {
   resolveTheme,
   type PlaybackSpeed,
   type Preferences,
-  type ResumeMode,
   type SkipSeconds,
   type SubtitleSize,
   type SyncIntervalMinutes,
@@ -14,12 +13,9 @@ import {
 
 export {
   DEFAULT_PREFERENCES,
-  normalizePreferences,
-  PREFERENCES_STORAGE_KEY,
   resolveTheme,
   type PlaybackSpeed,
   type Preferences,
-  type ResumeMode,
   type SkipSeconds,
   type SubtitleSize,
   type SyncIntervalMinutes,

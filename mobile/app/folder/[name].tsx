@@ -12,6 +12,7 @@ import { BrowseControls } from '@/components/BrowseControls';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { BrowseGrid } from '@/components/MovieCard';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
@@ -24,6 +25,7 @@ export default function FolderScreen() {
     movies,
     progress,
     favorites,
+    offlineMode,
     syncing,
     error,
     sync,
@@ -54,13 +56,14 @@ export default function FolderScreen() {
         items={items}
         progress={progress}
         favorites={favorites}
-        onFavorite={(m) => void toggleFavorite(m)}
-        onFavoriteGroup={(group) => void toggleFavoriteGroup(group)}
+        onFavorite={offlineMode ? undefined : (m) => void toggleFavorite(m)}
+        onFavoriteGroup={offlineMode ? undefined : (group) => void toggleFavoriteGroup(group)}
         refreshing={syncing}
         onRefresh={() => void sync(false)}
         ListHeaderComponent={
-          error || allItems.length > 0 ? (
+          offlineMode || error || allItems.length > 0 ? (
             <View style={styles.header}>
+              <OfflineBanner />
               <ErrorBanner message={error} />
               {allItems.length > 0 ? (
                 <BrowseControls
@@ -84,8 +87,12 @@ export default function FolderScreen() {
           ) : (
             <EmptyState
               title="Folder is empty"
-              message="Add videos to this folder in Google Drive and refresh."
-              actionLabel="Sync library"
+              message={
+                offlineMode
+                  ? 'No downloaded videos in this folder.'
+                  : 'Add videos to this folder in Google Drive and refresh.'
+              }
+              actionLabel={offlineMode ? 'Refresh' : 'Sync library'}
               onAction={() => void sync(false)}
             />
           )

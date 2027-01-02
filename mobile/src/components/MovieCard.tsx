@@ -26,6 +26,7 @@ import type { Movie, Progress } from '@shared/types';
 import { usePreferences } from '@/context/PreferencesContext';
 import { encodeParam } from '@/lib/navigation';
 import { PosterImage } from './PosterImage';
+import { ScalePressable } from './ui/ScalePressable';
 
 const GRID_PAD = 16;
 const GRID_GAP = 12;
@@ -51,7 +52,7 @@ interface MovieCardProps {
   progress?: Progress;
   liked: boolean;
   width?: number;
-  onFavorite: (movie: Movie) => void;
+  onFavorite?: (movie: Movie) => void;
   onClearProgress?: (driveFileId: string) => void;
 }
 
@@ -74,13 +75,12 @@ export function MovieCard({
   return (
     <View style={[styles.card, width ? { width } : null]}>
       <View style={styles.mediaWrap}>
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel={`Play ${displayTitle}`}
           onPress={() =>
             router.push({ pathname: '/watch/[id]', params: { id: movie.drive_file_id } })
           }
-          style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
         >
           <PosterImage movie={movie} fallbackTitle={displayTitle} />
           {progress ? (
@@ -88,7 +88,7 @@ export function MovieCard({
               <View style={[styles.progressFill, { width: `${progress.completed ? 100 : pct}%` }]} />
             </View>
           ) : null}
-        </Pressable>
+        </ScalePressable>
 
         {progress && onClearProgress ? (
           <Pressable
@@ -102,17 +102,19 @@ export function MovieCard({
           </Pressable>
         ) : null}
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            liked ? `Remove ${displayTitle} from My List` : `Add ${displayTitle} to My List`
-          }
-          hitSlop={6}
-          onPress={() => onFavorite(movie)}
-          style={styles.favBtn}
-        >
-          <Ionicons name={liked ? 'heart' : 'heart-outline'} size={14} color="#ffffff" />
-        </Pressable>
+        {onFavorite ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              liked ? `Remove ${displayTitle} from My List` : `Add ${displayTitle} to My List`
+            }
+            hitSlop={6}
+            onPress={() => onFavorite(movie)}
+            style={styles.favBtn}
+          >
+            <Ionicons name={liked ? 'heart' : 'heart-outline'} size={14} color="#ffffff" />
+          </Pressable>
+        ) : null}
       </View>
 
       <View style={styles.info}>
@@ -136,7 +138,7 @@ interface CollectionCardProps {
   onFavoriteGroup?: (movies: Movie[]) => void;
 }
 
-export function CollectionCard({ item, liked, width, onFavoriteGroup }: CollectionCardProps) {
+function CollectionCard({ item, liked, width, onFavoriteGroup }: CollectionCardProps) {
   const { colors } = usePreferences();
   const count = item.movies.length;
   const countLabel = `${count} movie${count === 1 ? '' : 's'}`;
@@ -146,7 +148,7 @@ export function CollectionCard({ item, liked, width, onFavoriteGroup }: Collecti
   return (
     <View style={[styles.card, width ? { width } : null]}>
       <View style={styles.mediaWrap}>
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel={`Open ${item.name} collection`}
           onPress={() =>
@@ -155,13 +157,12 @@ export function CollectionCard({ item, liked, width, onFavoriteGroup }: Collecti
               params: { name: encodeParam(item.name) },
             })
           }
-          style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
         >
           <PosterImage movie={item.posterMovie} fallbackTitle={item.name} />
           <View style={styles.badge}>
             <Text style={styles.badgeText}>{countLabel}</Text>
           </View>
-        </Pressable>
+        </ScalePressable>
 
         {onFavoriteGroup ? (
           <Pressable
@@ -197,7 +198,7 @@ interface SeriesCardProps {
   onFavoriteGroup?: (movies: Movie[]) => void;
 }
 
-export function SeriesCard({ item, liked, width, onFavoriteGroup }: SeriesCardProps) {
+function SeriesCard({ item, liked, width, onFavoriteGroup }: SeriesCardProps) {
   const { colors } = usePreferences();
   const regularSeasons = item.seasons.filter((s) => s !== EXTRA_SEASON).length;
   const extraCount = item.episodes.filter(isExtraEpisode).length;
@@ -224,7 +225,7 @@ export function SeriesCard({ item, liked, width, onFavoriteGroup }: SeriesCardPr
   return (
     <View style={[styles.card, width ? { width } : null]}>
       <View style={styles.mediaWrap}>
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel={`Open ${item.name} series`}
           onPress={() =>
@@ -233,13 +234,12 @@ export function SeriesCard({ item, liked, width, onFavoriteGroup }: SeriesCardPr
               params: { name: encodeParam(item.name) },
             })
           }
-          style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
         >
           <PosterImage movie={item.posterMovie} fallbackTitle={item.name} />
           <View style={styles.badge}>
             <Text style={styles.badgeText}>{badge}</Text>
           </View>
-        </Pressable>
+        </ScalePressable>
 
         {onFavoriteGroup ? (
           <Pressable
@@ -275,11 +275,11 @@ interface BrowseCardProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   width?: number;
-  onFavorite: (movie: Movie) => void;
+  onFavorite?: (movie: Movie) => void;
   onFavoriteGroup?: (movies: Movie[]) => void;
 }
 
-export function BrowseCard({
+function BrowseCard({
   item,
   progress,
   favorites,
@@ -345,7 +345,7 @@ interface MovieRowProps {
   list: Movie[];
   progress: Record<string, Progress>;
   favorites: Set<string>;
-  onFavorite: (movie: Movie) => void;
+  onFavorite?: (movie: Movie) => void;
   onClearProgress?: (driveFileId: string) => void;
   onPressHeader?: () => void;
 }
@@ -392,7 +392,7 @@ interface BrowseRowProps {
   items: BrowseItem[];
   progress: Record<string, Progress>;
   favorites: Set<string>;
-  onFavorite: (movie: Movie) => void;
+  onFavorite?: (movie: Movie) => void;
   onFavoriteGroup?: (movies: Movie[]) => void;
   onPressHeader?: () => void;
 }
@@ -445,7 +445,7 @@ interface MovieGridProps {
   list: Movie[];
   progress: Record<string, Progress>;
   favorites: Set<string>;
-  onFavorite: (movie: Movie) => void;
+  onFavorite?: (movie: Movie) => void;
   onClearProgress?: (driveFileId: string) => void;
   ListHeaderComponent?: ReactElement | null;
   ListEmptyComponent?: ReactElement | null;
@@ -504,7 +504,7 @@ interface BrowseGridProps {
   items: BrowseItem[];
   progress: Record<string, Progress>;
   favorites: Set<string>;
-  onFavorite: (movie: Movie) => void;
+  onFavorite?: (movie: Movie) => void;
   onFavoriteGroup?: (movies: Movie[]) => void;
   ListHeaderComponent?: ReactElement | null;
   ListEmptyComponent?: ReactElement | null;

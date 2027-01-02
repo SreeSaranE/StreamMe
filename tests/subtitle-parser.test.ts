@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  buildLocalSubtitleFilename,
   findActiveSubtitleCue,
   parseSubtitleCues,
   parseSubtitleTimestamp,
@@ -101,5 +102,65 @@ describe('findActiveSubtitleCue', () => {
     expect(findActiveSubtitleCue(cues, 6.5)).toBe('Three');
     expect(findActiveSubtitleCue([], 1)).toBe('');
     expect(findActiveSubtitleCue(cues, Number.NaN)).toBe('');
+  });
+});
+
+describe('buildLocalSubtitleFilename', () => {
+  it('uses exact Drive filename stem when available and matches Drive sidecar conventions', () => {
+    expect(
+      buildLocalSubtitleFilename(
+        { title: 'Dark S01E01', year: 2017 },
+        { lang: 'en', label: 'English' },
+        '1\n00:00:01,000 --> 00:00:02,000\nHi',
+        'Dark.S01E01.1080p.WEB-DL.mp4',
+      ),
+    ).toBe('Dark.S01E01.1080p.WEB-DL.en.srt');
+  });
+
+  it('falls back to title and year when Drive filename is missing', () => {
+    expect(
+      buildLocalSubtitleFilename(
+        { title: 'Arrival', year: 2016 },
+        { lang: 'en', label: 'English' },
+        '1\n00:00:01,000 --> 00:00:02,000\nHi',
+      ),
+    ).toBe('Arrival (2016).en.srt');
+
+    expect(
+      buildLocalSubtitleFilename(
+        { title: 'Untitled', year: null },
+        { lang: 'hi', label: 'Hindi' },
+        '1\n00:00:01,000 --> 00:00:02,000\nNamaste',
+      ),
+    ).toBe('Untitled.hi.srt');
+  });
+
+  it('adds .hi qualifier for hearing-impaired labels and detects WebVTT', () => {
+    expect(
+      buildLocalSubtitleFilename(
+        { title: 'Dune', year: 2021 },
+        { lang: 'en', label: 'English (HI)' },
+        'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi',
+        'Dune (2021).mkv',
+      ),
+    ).toBe('Dune (2021).en.hi.vtt');
+
+    expect(
+      buildLocalSubtitleFilename(
+        { title: 'Dune', year: 2021 },
+        { lang: 'en', label: 'English' },
+        '\uFEFFWEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi',
+      ),
+    ).toBe('Dune (2021).en.vtt');
+  });
+
+  it('omits und language and sanitizes invalid filename characters', () => {
+    expect(
+      buildLocalSubtitleFilename(
+        { title: 'Foo: Bar? / Baz*', year: null },
+        { lang: 'und', label: 'Unknown' },
+        '1\n00:00:01,000 --> 00:00:02,000\nHi',
+      ),
+    ).toBe('Foo Bar Baz.srt');
   });
 });

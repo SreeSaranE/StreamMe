@@ -4,12 +4,14 @@ export type Route =
   | { name: 'home' }
   | { name: 'mylist' }
   | { name: 'history' }
+  | { name: 'history-series'; series: string }
   | { name: 'folder'; folder: string }
   | { name: 'collection'; collection: string }
   | { name: 'series'; series: string }
   | { name: 'search'; query: string }
   | { name: 'watch'; id: string }
   | { name: 'settings' }
+  | { name: 'admin' }
   | { name: 'not-found'; path: string };
 
 type NavigableRoute = Exclude<Route, { name: 'not-found' }>;
@@ -34,9 +36,17 @@ export function parseRoute(pathname: string, search = ''): Route {
   if (normalized === '/mylist') return { name: 'mylist' };
   if (normalized === '/history') return { name: 'history' };
   if (normalized === '/settings') return { name: 'settings' };
+  if (normalized === '/admin') return { name: 'admin' };
   if (normalized === '/search') {
     const params = new URLSearchParams(search);
     return { name: 'search', query: params.get('q') ?? '' };
+  }
+
+  if (normalized.startsWith('/history/')) {
+    const raw = normalized.slice('/history/'.length);
+    if (raw.includes('/')) return { name: 'not-found', path: pathname };
+    const series = safeDecode(raw);
+    return series ? { name: 'history-series', series } : { name: 'not-found', path: pathname };
   }
 
   if (normalized.startsWith('/folder/')) {
@@ -78,8 +88,12 @@ export function routePath(route: NavigableRoute): string {
       return '/mylist';
     case 'history':
       return '/history';
+    case 'history-series':
+      return `/history/${encodeURIComponent(route.series)}`;
     case 'settings':
       return '/settings';
+    case 'admin':
+      return '/admin';
     case 'folder':
       return `/folder/${encodeURIComponent(route.folder)}`;
     case 'collection':

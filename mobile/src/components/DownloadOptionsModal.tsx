@@ -1,9 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { formatEpisodeCode, isEpisode } from '@shared/catalog';
 import { resolveSubtitles } from '@shared/playback';
 import type { Movie, SubtitleTrack } from '@shared/types';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 import { usePreferences } from '@/context/PreferencesContext';
 import { fetchCachedSubtitles } from '@/lib/api';
 import {
@@ -32,13 +33,22 @@ export function DownloadOptionsModal({
   const [selectedSubtitleIds, setSelectedSubtitleIds] = useState<string[]>([]);
   const [cachedOnlineSubs, setCachedOnlineSubs] = useState<SubtitleTrack[]>([]);
   const [freeBytes, setFreeBytes] = useState<number | null>(null);
+  const [renderedMovie, setRenderedMovie] = useState<Movie | null>(movie);
 
-  const audioTracks = useMemo(() => movie?.audio_tracks ?? [], [movie]);
+  useEffect(() => {
+    if (movie !== null) {
+      setRenderedMovie(movie);
+    }
+  }, [movie]);
+
+  const activeMovie = movie ?? renderedMovie;
+
+  const audioTracks = useMemo(() => activeMovie?.audio_tracks ?? [], [activeMovie]);
   const subtitles = useMemo(() => {
-    const driveSubs = movie ? resolveSubtitles(movie) : [];
+    const driveSubs = activeMovie ? resolveSubtitles(activeMovie) : [];
     const seen = new Set(driveSubs.map((s) => s.id));
     return [...driveSubs, ...cachedOnlineSubs.filter((s) => !seen.has(s.id))];
-  }, [movie, cachedOnlineSubs]);
+  }, [activeMovie, cachedOnlineSubs]);
   const initialSelectionRef = useRef(initialSelection);
   initialSelectionRef.current = initialSelection;
   const movieRef = useRef(movie);
@@ -86,8 +96,8 @@ export function DownloadOptionsModal({
   );
 
   const estimatedBytes = useMemo(
-    () => (movie ? estimateDownloadSize(movie, selection) : 0),
-    [movie, selection],
+    () => (activeMovie ? estimateDownloadSize(activeMovie, selection) : 0),
+    [activeMovie, selection],
   );
 
   const insufficientSpace =
@@ -112,54 +122,53 @@ export function DownloadOptionsModal({
     setSelectedSubtitleIds(allSubsSelected ? [] : subtitles.map((s) => s.id));
   };
 
-  const itemTitle = movie
-    ? isEpisode(movie) && movie.series_name
-      ? [movie.series_name, formatEpisodeCode(movie.season, movie.episode), movie.episode_title]
+  const itemTitle = activeMovie
+    ? isEpisode(activeMovie) && activeMovie.series_name
+      ? [
+          activeMovie.series_name,
+          formatEpisodeCode(activeMovie.season, activeMovie.episode),
+          activeMovie.episode_title,
+        ]
           .filter(Boolean)
           .join(' · ')
-      : movie.title
+      : activeMovie.title
     : '';
 
   return (
-    <Modal
+    <BottomSheetModal
       visible={movie !== null}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={onClose}
+      onClose={onClose}
+      onDismissed={() => setRenderedMovie(null)}
+      backdropAccessibilityLabel="Close download options"
+      sheetStyle={[
+        styles.sheet,
+        { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+      ]}
     >
-      <Pressable style={styles.backdrop} onPress={onClose}>
+      <View style={[styles.header, { borderBottomColor: colors.border }]}>
+        <Text style={[styles.title, { color: colors.text }]}>Download options</Text>
         <Pressable
-          onPress={() => {}}
-          style={[
-            styles.sheet,
-            { backgroundColor: colors.surface, borderColor: colors.borderStrong },
-          ]}
+          accessibilityRole="button"
+          accessibilityLabel="Close download options"
+          hitSlop={8}
+          onPress={onClose}
+          style={styles.closeBtn}
         >
-          <View style={[styles.header, { borderBottomColor: colors.border }]}>
-            <Text style={[styles.title, { color: colors.text }]}>Download options</Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close download options"
-              hitSlop={8}
-              onPress={onClose}
-              style={styles.closeBtn}
-            >
-              <Ionicons name="close" size={20} color={colors.text} />
-            </Pressable>
-          </View>
+          <Ionicons name="close" size={20} color={colors.text} />
+        </Pressable>
+      </View>
 
-          {movie ? (
-            <>
-              <ScrollView contentContainerStyle={styles.body}>
-                <View style={styles.itemMeta}>
-                  <Text style={[styles.itemTitle, { color: colors.text }]} numberOfLines={2}>
-                    {itemTitle}
-                  </Text>
-                  <Text style={[styles.muted, { color: colors.muted }]}>
-                    Video · {formatBytes(movie.size || 0)}
-                  </Text>
-                </View>
+      {activeMovie ? (
+        <>
+          <ScrollView contentContainerStyle={styles.body}>
+            <View style={styles.itemMeta}>
+              <Text style={[styles.itemTitle, { color: colors.text }]} numberOfLines={2}>
+                {itemTitle}
+              </Text>
+              <Text style={[styles.muted, { color: colors.muted }]}>
+                Video · {formatBytes(activeMovie.size || 0)}
+              </Text>
+            </View>
 
                 <View style={styles.section}>
                   <Text style={[styles.sectionLabel, { color: colors.muted }]}>Audio tracks</Text>
@@ -323,8 +332,10 @@ export function DownloadOptionsModal({
                   <Text style={[styles.footerBtnText, { color: colors.text }]}>Cancel</Text>
                 </Pressable>
                 <Pressable
-                  disabled={insufficientSpace}
-                  onPress={() => onConfirm(movie, selection)}
+                  disabled={insufficientSpace || !movie}
+                  onPress={() => {
+                    if (movie) onConfirm(movie, selection);
+                  }}
                   style={[
                     styles.footerBtn,
                     {
@@ -341,26 +352,17 @@ export function DownloadOptionsModal({
               </View>
             </>
           ) : null}
-        </Pressable>
-      </Pressable>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
   sheet: {
     width: '100%',
-    maxWidth: 380,
-    maxHeight: '85%',
-    borderRadius: 6,
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
     borderWidth: 1,
+    borderBottomWidth: 0,
     overflow: 'hidden',
   },
   header: {

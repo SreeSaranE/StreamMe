@@ -24,6 +24,7 @@ import { ErrorBanner } from '@/components/ErrorBanner';
 import { MovieCard } from '@/components/MovieCard';
 import { PosterImage } from '@/components/PosterImage';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { ScalePressable } from '@/components/ui/ScalePressable';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
 import { encodeParam } from '@/lib/navigation';
@@ -37,7 +38,7 @@ interface HistorySeriesCardProps {
   latestProgress?: Progress;
   favorites: Set<string>;
   width: number;
-  onFavoriteGroup: (groupMovies: Movie[]) => void;
+  onFavoriteGroup?: (groupMovies: Movie[]) => void;
   onClearSeries: (item: HistorySeriesItem) => void;
 }
 
@@ -73,7 +74,7 @@ function HistorySeriesCard({
   return (
     <View style={[styles.card, { width }]}>
       <View style={styles.mediaWrap}>
-        <Pressable
+        <ScalePressable
           accessibilityRole="button"
           accessibilityLabel={`Open watch history for ${item.name}`}
           onPress={() =>
@@ -82,7 +83,6 @@ function HistorySeriesCard({
               params: { name: encodeParam(item.name) },
             })
           }
-          style={({ pressed }) => ({ opacity: pressed ? 0.85 : 1 })}
         >
           <PosterImage movie={item.posterMovie} fallbackTitle={item.name} />
           <View style={styles.badge}>
@@ -98,7 +98,7 @@ function HistorySeriesCard({
               />
             </View>
           ) : null}
-        </Pressable>
+        </ScalePressable>
 
         <Pressable
           accessibilityRole="button"
@@ -110,17 +110,21 @@ function HistorySeriesCard({
           <Ionicons name="close" size={14} color="#ffffff" />
         </Pressable>
 
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={
-            liked ? `Remove ${item.name} from My List` : `Add ${item.name} to My List`
-          }
-          hitSlop={6}
-          onPress={() => onFavoriteGroup(allSeriesEpisodes.length ? allSeriesEpisodes : item.episodes)}
-          style={styles.favBtn}
-        >
-          <Ionicons name={liked ? 'heart' : 'heart-outline'} size={14} color="#ffffff" />
-        </Pressable>
+        {onFavoriteGroup ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              liked ? `Remove ${item.name} from My List` : `Add ${item.name} to My List`
+            }
+            hitSlop={6}
+            onPress={() =>
+              onFavoriteGroup(allSeriesEpisodes.length ? allSeriesEpisodes : item.episodes)
+            }
+            style={styles.favBtn}
+          >
+            <Ionicons name={liked ? 'heart' : 'heart-outline'} size={14} color="#ffffff" />
+          </Pressable>
+        ) : null}
       </View>
 
       <View style={styles.info}>
@@ -140,6 +144,7 @@ export default function HistoryScreen() {
     movies,
     progress,
     favorites,
+    offlineMode,
     error,
     toggleFavorite,
     toggleFavoriteGroup,
@@ -216,7 +221,9 @@ export default function HistoryScreen() {
                 latestProgress={progress[item.latestEpisode.drive_file_id]}
                 favorites={favorites}
                 width={cardWidth}
-                onFavoriteGroup={(groupMovies) => void toggleFavoriteGroup(groupMovies)}
+                onFavoriteGroup={
+                  offlineMode ? undefined : (groupMovies) => void toggleFavoriteGroup(groupMovies)
+                }
                 onClearSeries={handleClearSeries}
               />
             );
@@ -227,7 +234,7 @@ export default function HistoryScreen() {
               progress={progress[item.movie.drive_file_id]}
               liked={favorites.has(item.movie.drive_file_id)}
               width={cardWidth}
-              onFavorite={(m) => void toggleFavorite(m)}
+              onFavorite={offlineMode ? undefined : (m) => void toggleFavorite(m)}
               onClearProgress={(id) => void clearProgress(id)}
             />
           );

@@ -14,6 +14,13 @@ import {
   type GestureResponderEvent,
   type LayoutChangeEvent,
 } from 'react-native';
+import Reanimated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { driveMediaUrl } from '@shared/api-core';
 import { formatEpisodeCode, getUpNext, isEpisode } from '@shared/catalog';
@@ -28,6 +35,8 @@ import type { DriveToken, Movie, PlaybackSpeed } from '@shared/types';
 import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
+import { useReduceMotion } from '@/hooks/useReduceMotion';
+import { isNetworkError } from '@/lib/api';
 import { PlayerDetails } from './PlayerDetails';
 import { SeekBar } from './SeekBar';
 import { SubtitleOverlay } from './SubtitleOverlay';
@@ -55,7 +64,8 @@ export function NativePlayer({
 }: NativePlayerProps) {
   useKeepAwake();
 
-  const { driveToken, offline, isConnected, refreshDriveToken, toggleFavorite } = useLibrary();
+  const { driveToken, offline, offlineMode, isConnected, refreshDriveToken, toggleFavorite } =
+    useLibrary();
   const { getCompletedDownload } = useDownloads();
   const { colors } = usePreferences();
   const insets = useSafeAreaInsets();
@@ -260,7 +270,13 @@ export function NativePlayer({
         pendingRestoreRef.current = null;
         restoringPositionRef.current = false;
         if (!options?.silent) {
-          setError(e instanceof Error ? e.message : 'Could not refresh video stream.');
+          setError(
+            isNetworkError(e)
+              ? "You're offline. Download videos to watch offline."
+              : e instanceof Error
+                ? e.message
+                : 'Could not refresh video stream.',
+          );
         }
         return false;
       } finally {
@@ -748,6 +764,99 @@ export function NativePlayer({
     upNextDismissed,
     ended,
   );
+  const upNextVisible = showUpNextOverlay && Boolean(nextItem);
+  const reduceMotion = useReduceMotion();
+  const [renderedSkipHud, setRenderedSkipHud] = useState<string | null>(skipHud);
+  const renderedSkipHudRef = useRef(renderedSkipHud);
+  renderedSkipHudRef.current = renderedSkipHud;
+  const controlsOpacity = useSharedValue(controlsVisible ? 1 : 0);
+  const skipHudProgress = useSharedValue(skipHud ? 1 : 0);
+  const upNextProgress = useSharedValue(upNextVisible ? 1 : 0);
+
+  useEffect(() => {
+    cancelAnimation(controlsOpacity);
+    const target = controlsVisible ? 1 : 0;
+    if (reduceMotion) {
+      controlsOpacity.value = target;
+      return;
+    }
+    controlsOpacity.value = withTiming(target, {
+      duration: controlsVisible ? 180 : 150,
+      easing: controlsVisible ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
+    });
+  }, [controlsVisible, reduceMotion, controlsOpacity]);
+
+  useEffect(() => {
+    cancelAnimation(skipHudProgress);
+    if (skipHud) {
+      setRenderedSkipHud(skipHud);
+      if (reduceMotion) {
+        skipHudProgress.value = 1;
+        return;
+      }
+      skipHudProgress.value = withTiming(1, {
+        duration: 120,
+        easing: Easing.out(Easing.cubic),
+      });
+      return;
+    }
+    if (!renderedSkipHudRef.current) {
+      return;
+    }
+    if (reduceMotion) {
+      skipHudProgress.value = 0;
+      setRenderedSkipHud(null);
+      return;
+    }
+    skipHudProgress.value = withTiming(0, {
+      duration: 140,
+      easing: Easing.in(Easing.cubic),
+    });
+    const timer = setTimeout(() => setRenderedSkipHud(null), 150);
+    return () => clearTimeout(timer);
+  }, [skipHud, reduceMotion, skipHudProgress]);
+
+  useEffect(() => {
+    cancelAnimation(upNextProgress);
+    const target = upNextVisible ? 1 : 0;
+    if (reduceMotion) {
+      upNextProgress.value = target;
+      return;
+    }
+    upNextProgress.value = withTiming(target, {
+      duration: upNextVisible ? 200 : 150,
+      easing: upNextVisible ? Easing.out(Easing.cubic) : Easing.in(Easing.cubic),
+    });
+  }, [upNextVisible, reduceMotion, upNextProgress]);
+
+  useEffect(() => {
+    return () => {
+      cancelAnimation(controlsOpacity);
+      cancelAnimation(skipHudProgress);
+      cancelAnimation(upNextProgress);
+    };
+  }, [controlsOpacity, skipHudProgress, upNextProgress]);
+
+  const controlsAnimatedStyle = useAnimatedStyle(() => ({
+    opacity: controlsOpacity.value,
+  }));
+
+  const skipHudAnimatedStyle = useAnimatedStyle(() => {
+    const p = skipHudProgress.value;
+    return {
+      opacity: p,
+      transform: [{ scale: 0.92 + 0.08 * p }],
+    };
+  });
+
+  const upNextAnimatedStyle = useAnimatedStyle(() => {
+    const p = upNextProgress.value;
+    return {
+      opacity: p,
+      transform: [{ translateY: (1 - p) * 12 }],
+    };
+  });
+
   const stageHeight = Math.round((winWidth * 9) / 16);
 
   return (
@@ -791,17 +900,21 @@ export function NativePlayer({
         ) : null}
 
         {/* Skip feedback HUD */}
-        {skipHud ? (
-          <View pointerEvents="none" style={styles.hudWrap}>
+        {renderedSkipHud ? (
+          <Reanimated.View pointerEvents="none" style={[styles.hudWrap, skipHudAnimatedStyle]}>
             <View style={styles.hudPill}>
-              <Text style={styles.hudText}>{skipHud}</Text>
+              <Text style={styles.hudText}>{renderedSkipHud}</Text>
             </View>
-          </View>
+          </Reanimated.View>
         ) : null}
 
         {/* Controls overlay */}
-        {controlsVisible ? (
-          <View pointerEvents="box-none" style={styles.controlsOverlay}>
+        <Reanimated.View
+          pointerEvents={controlsVisible ? 'box-none' : 'none'}
+          accessibilityElementsHidden={!controlsVisible}
+          importantForAccessibility={controlsVisible ? 'auto' : 'no-hide-descendants'}
+          style={[styles.controlsOverlay, controlsAnimatedStyle]}
+        >
             {/* Top bar */}
             <View
               style={[
@@ -991,12 +1104,14 @@ export function NativePlayer({
                 }}
               />
             </View>
-          </View>
-        ) : null}
+        </Reanimated.View>
 
         {/* Up Next overlay */}
-        {showUpNextOverlay && nextItem ? (
-          <View
+        {nextItem ? (
+          <Reanimated.View
+            pointerEvents={upNextVisible ? 'auto' : 'none'}
+            accessibilityElementsHidden={!upNextVisible}
+            importantForAccessibility={upNextVisible ? 'auto' : 'no-hide-descendants'}
             style={[
               styles.upNextOverlay,
               fullscreen.isFullscreen
@@ -1005,6 +1120,7 @@ export function NativePlayer({
                     bottom: Math.max(72, insets.bottom + 64),
                   }
                 : null,
+              upNextAnimatedStyle,
             ]}
           >
             <View style={styles.upNextCard}>
@@ -1032,7 +1148,7 @@ export function NativePlayer({
                 </Pressable>
               </View>
             </View>
-          </View>
+          </Reanimated.View>
         ) : null}
       </View>
 
@@ -1049,7 +1165,7 @@ export function NativePlayer({
             saveError={progress.saveError}
             upNext={upNext}
             onRetry={error ? handleRetry : undefined}
-            onFavorite={() => void toggleFavorite(movie)}
+            onFavorite={offlineMode ? undefined : () => void toggleFavorite(movie)}
             onMarkWatched={progress.handleMarkWatched}
             onSelectNext={handleSelectNext}
           />

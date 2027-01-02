@@ -1,7 +1,14 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import Reanimated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   EXTRA_SEASON,
@@ -12,12 +19,56 @@ import {
   type DownloadedSeriesGroup,
 } from '@shared/catalog';
 import { EmptyState } from '@/components/EmptyState';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { PosterImage } from '@/components/PosterImage';
 import { ScreenHeader } from '@/components/ScreenHeader';
 import { useDownloads } from '@/context/DownloadsContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
+import { useReduceMotion } from '@/hooks/useReduceMotion';
 import { formatBytes, type DownloadRecord } from '@/lib/downloads';
+
+function AnimatedChevron({
+  collapsed,
+  color,
+  size = 18,
+}: {
+  collapsed: boolean;
+  color: string;
+  size?: number;
+}) {
+  const reduceMotion = useReduceMotion();
+  const rotation = useSharedValue(collapsed ? 0 : 180);
+
+  useEffect(() => {
+    cancelAnimation(rotation);
+    const target = collapsed ? 0 : 180;
+    if (reduceMotion) {
+      rotation.value = target;
+      return;
+    }
+    rotation.value = withTiming(target, {
+      duration: 180,
+      easing: Easing.out(Easing.cubic),
+    });
+  }, [collapsed, reduceMotion, rotation]);
+
+  useEffect(() => {
+    return () => {
+      cancelAnimation(rotation);
+    };
+  }, [rotation]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotation.value}deg` }],
+  }));
+
+  return (
+    <Reanimated.View style={animatedStyle}>
+      <Ionicons name="chevron-down" size={size} color={color} />
+    </Reanimated.View>
+  );
+}
 
 function getDisplayTitle(record: DownloadRecord): string {
   const m = record.movie;
@@ -55,7 +106,7 @@ function getActiveMeta(record: DownloadRecord): string {
 }
 
 export default function DownloadsScreen() {
-  const { progress, ready, loading, error, retry } = useLibrary();
+  const { progress } = useLibrary();
   const {
     downloadsList,
     completedDownloads,
@@ -149,65 +200,10 @@ export default function DownloadsScreen() {
 
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.bg }]} edges={['top']}>
-      {ready ? (
-        <ScreenHeader title="Downloads" subtitle={subtitle} right={headerRight} />
-      ) : (
-        <View style={[styles.offlineHeader, { borderBottomColor: colors.border }]}>
-          <View style={styles.titleWrap}>
-            <Text style={[styles.headerTitle, { color: colors.text }]} numberOfLines={1}>
-              Downloads
-            </Text>
-            {subtitle ? (
-              <Text style={[styles.headerSubtitle, { color: colors.muted }]} numberOfLines={1}>
-                {subtitle}
-              </Text>
-            ) : null}
-          </View>
-          {headerRight}
-        </View>
-      )}
+      <ScreenHeader title="Downloads" subtitle={subtitle} right={headerRight} />
 
       <ScrollView contentContainerStyle={styles.content}>
-        {!ready ? (
-          <View
-            style={[
-              styles.offlineBanner,
-              { backgroundColor: colors.surface, borderColor: colors.borderStrong },
-            ]}
-          >
-            <View style={styles.offlineBannerRow}>
-              <View style={styles.offlineTextWrap}>
-                <Ionicons name="cloud-offline-outline" size={16} color={colors.text} />
-                <Text style={[styles.offlineText, { color: colors.text }]} numberOfLines={2}>
-                  Offline mode · Playing from device storage
-                </Text>
-              </View>
-              <Pressable
-                disabled={loading}
-                onPress={retry}
-                style={[
-                  styles.retryBtn,
-                  {
-                    backgroundColor: colors.invBg,
-                    borderColor: colors.invBg,
-                    opacity: loading ? 0.65 : 1,
-                  },
-                ]}
-              >
-                {loading ? (
-                  <ActivityIndicator size="small" color={colors.invFg} />
-                ) : (
-                  <Text style={[styles.retryText, { color: colors.invFg }]}>Retry</Text>
-                )}
-              </Pressable>
-            </View>
-            {!loading && error ? (
-              <Text style={[styles.offlineError, { color: colors.danger }]} numberOfLines={2}>
-                {error}
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
+        <OfflineBanner />
 
         {inProgress.length > 0 ? (
           <View style={styles.section}>
@@ -469,11 +465,7 @@ export default function DownloadsScreen() {
                           onPress={() => toggleSeriesCollapsed(seriesKey)}
                           style={styles.iconBtn}
                         >
-                          <Ionicons
-                            name={collapsed ? 'chevron-down' : 'chevron-up'}
-                            size={18}
-                            color={colors.muted}
-                          />
+                          <AnimatedChevron collapsed={collapsed} color={colors.muted} />
                         </Pressable>
                       </View>
                     </View>
@@ -600,8 +592,8 @@ export default function DownloadsScreen() {
           <EmptyState
             title="No downloads yet"
             message="Tap Download on a movie or episode to save it for offline viewing."
-            actionLabel={ready ? 'Back to Home' : 'Retry connection'}
-            onAction={() => (ready ? router.replace('/(tabs)') : retry())}
+            actionLabel="Back to Home"
+            onAction={() => router.replace('/(tabs)')}
           />
         ) : null}
       </ScrollView>
@@ -611,29 +603,6 @@ export default function DownloadsScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  offlineHeader: {
-    minHeight: 52,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    borderBottomWidth: 1,
-  },
-  titleWrap: {
-    flex: 1,
-    minWidth: 0,
-  },
-  headerTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    letterSpacing: -0.4,
-  },
-  headerSubtitle: {
-    fontSize: 12,
-    marginTop: 1,
-  },
   headerActionBtn: {
     paddingHorizontal: 4,
     paddingVertical: 4,
@@ -646,46 +615,6 @@ const styles = StyleSheet.create({
     padding: 16,
     gap: 16,
     paddingBottom: 32,
-  },
-  offlineBanner: {
-    borderRadius: 6,
-    borderWidth: 1,
-    padding: 12,
-    gap: 8,
-  },
-  offlineBannerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  offlineTextWrap: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  offlineText: {
-    flex: 1,
-    fontSize: 13,
-    fontWeight: '500',
-  },
-  offlineError: {
-    fontSize: 12,
-    lineHeight: 16,
-  },
-  retryBtn: {
-    minWidth: 62,
-    height: 32,
-    paddingHorizontal: 12,
-    borderRadius: 6,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  retryText: {
-    fontSize: 12,
-    fontWeight: '600',
   },
   section: {
     gap: 8,

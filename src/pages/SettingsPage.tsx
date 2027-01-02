@@ -1,68 +1,40 @@
-import type { Movie } from '../api.ts';
+import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import type {
   PlaybackSpeed,
   Preferences,
   SkipSeconds,
   SubtitleSize,
-  SyncIntervalMinutes,
   ThemeMode,
 } from '../preferences.ts';
 
 interface SettingsPageProps {
   prefs: Preferences;
-  movies: Movie[];
-  syncing: boolean;
   error: string;
+  onDismissError: () => void;
   userEmail: string;
   onUpdatePrefs: (patch: Partial<Preferences>) => void;
-  onSync: () => void;
-  onRefreshMetadata: () => void;
   onSignOut: () => void;
 }
 
 const THEME_MODES: ThemeMode[] = ['light', 'dark', 'system'];
 const SUBTITLE_SIZES: SubtitleSize[] = ['small', 'medium', 'large'];
-const SYNC_INTERVALS: Array<{ value: SyncIntervalMinutes; label: string }> = [
-  { value: 10, label: '10m' },
-  { value: 30, label: '30m' },
-  { value: 0, label: 'Off' },
-];
 const SKIPS: SkipSeconds[] = [5, 10, 15, 30];
 const SPEEDS: PlaybackSpeed[] = [0.75, 1, 1.25, 1.5, 2];
 
-function formatLastSynced(movies: Movie[]): string {
-  const newest = Math.max(0, ...movies.map((m) => Date.parse(m.synced_at) || 0));
-  if (!newest) return 'never';
-  const diffMin = Math.floor((Date.now() - newest) / 60_000);
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin} min ago`;
-  const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
-  return new Date(newest).toLocaleDateString();
-}
-
 export default function SettingsPage({
   prefs,
-  movies,
-  syncing,
   error,
+  onDismissError,
   userEmail,
   onUpdatePrefs,
-  onSync,
-  onRefreshMetadata,
   onSignOut,
 }: SettingsPageProps) {
-  const countLabel = `${movies.length} video${movies.length === 1 ? '' : 's'}`;
   const resumeOn = prefs.resumeMode === 'auto';
 
   return (
     <div className="settings-page">
       <h1 className="page-title">Settings</h1>
-      {error && (
-        <div className="banner-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorBanner message={error} onDismiss={onDismissError} />
 
       <section className="sec">
         <h2 className="sec-title">Appearance</h2>
@@ -170,50 +142,6 @@ export default function SettingsPage({
                 </option>
               ))}
             </select>
-          </div>
-        </div>
-      </section>
-
-      <section className="sec">
-        <h2 className="sec-title">Library</h2>
-        <div className="sec-box">
-          <div className="s-row">
-            <div>
-              <div className="s-label">Google Drive sync</div>
-              <div className="s-hint">
-                {countLabel} · Last synced {formatLastSynced(movies)}
-              </div>
-            </div>
-            <button className="btn btn-pri" type="button" onClick={onSync} disabled={syncing}>
-              {syncing ? 'Syncing…' : 'Sync now'}
-            </button>
-          </div>
-          <div className="s-row">
-            <div>
-              <div className="s-label">TMDB metadata</div>
-              <div className="s-hint">
-                Re-fetch posters and descriptions for movies and series (up to 60 per sync).
-              </div>
-            </div>
-            <button className="btn" type="button" onClick={onRefreshMetadata} disabled={syncing}>
-              {syncing ? 'Refreshing…' : 'Refresh metadata'}
-            </button>
-          </div>
-          <div className="s-row">
-            <div className="s-label">Auto-sync on open</div>
-            <div className="seg-inline" role="group" aria-label="Auto-sync on open">
-              {SYNC_INTERVALS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  className={prefs.syncIntervalMinutes === opt.value ? 'active' : ''}
-                  aria-pressed={prefs.syncIntervalMinutes === opt.value}
-                  onClick={() => onUpdatePrefs({ syncIntervalMinutes: opt.value })}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
           </div>
         </div>
       </section>

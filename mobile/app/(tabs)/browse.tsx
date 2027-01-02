@@ -6,13 +6,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { groupBrowseItems, groupHistoryItems } from '@shared/catalog';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
 import { getFolderIconName } from '@/lib/folderIcons';
 import { encodeParam } from '@/lib/navigation';
 
 export default function BrowseScreen() {
-  const { folders, movies, progress, syncing, error, sync } = useLibrary();
+  const { folders, movies, progress, offlineMode, syncing, error, sync } = useLibrary();
   const { colors } = usePreferences();
 
   const historyCount = useMemo(
@@ -48,6 +49,7 @@ export default function BrowseScreen() {
           />
         }
       >
+        <OfflineBanner />
         <ErrorBanner message={error} />
 
         <Pressable
@@ -97,9 +99,13 @@ export default function BrowseScreen() {
           </View>
         ) : (
           <EmptyState
-            title="No folders yet"
-            message="Create subfolders inside your Google Drive media folder and sync."
-            actionLabel="Sync library"
+            title={offlineMode ? 'No downloaded folders' : 'No folders yet'}
+            message={
+              offlineMode
+                ? 'Downloaded videos organized in folders appear here. Pull to refresh when back online.'
+                : 'Create subfolders inside your Google Drive media folder and sync.'
+            }
+            actionLabel={offlineMode ? 'Refresh' : 'Sync library'}
             onAction={() => void sync(false)}
           />
         )}

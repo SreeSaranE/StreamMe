@@ -5,11 +5,6 @@ import { BackHandler } from 'react-native';
 export function useFullscreenOrientation() {
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  const enterFullscreen = useCallback(() => {
-    setIsFullscreen(true);
-    ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.LANDSCAPE).catch(() => {});
-  }, []);
-
   const exitFullscreen = useCallback(() => {
     setIsFullscreen(false);
     ScreenOrientation.unlockAsync().catch(() => {});
@@ -44,7 +39,6 @@ export function useFullscreenOrientation() {
 
   return {
     isFullscreen,
-    enterFullscreen,
     exitFullscreen,
     toggleFullscreen,
   };

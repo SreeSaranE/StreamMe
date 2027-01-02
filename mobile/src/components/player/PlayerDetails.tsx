@@ -22,7 +22,7 @@ interface PlayerDetailsProps {
   saveError: string;
   upNext: Movie[];
   onRetry?: () => void;
-  onFavorite: () => void;
+  onFavorite?: () => void;
   onMarkWatched: () => void;
   onSelectNext: (movie: Movie) => void;
 }
@@ -197,24 +197,26 @@ export function PlayerDetails({
       </View>
 
       <View style={styles.chips}>
-        <Pressable
-          onPress={onFavorite}
-          style={[
-            styles.chip,
-            isFavorite
-              ? { backgroundColor: colors.invBg, borderColor: colors.invBg }
-              : { backgroundColor: 'transparent', borderColor: colors.borderStrong },
-          ]}
-        >
-          <Ionicons
-            name={isFavorite ? 'heart' : 'heart-outline'}
-            size={14}
-            color={isFavorite ? colors.invFg : colors.text}
-          />
-          <Text style={[styles.chipText, { color: isFavorite ? colors.invFg : colors.text }]}>
-            {isFavorite ? 'In My List' : 'My List'}
-          </Text>
-        </Pressable>
+        {onFavorite ? (
+          <Pressable
+            onPress={onFavorite}
+            style={[
+              styles.chip,
+              isFavorite
+                ? { backgroundColor: colors.invBg, borderColor: colors.invBg }
+                : { backgroundColor: 'transparent', borderColor: colors.borderStrong },
+            ]}
+          >
+            <Ionicons
+              name={isFavorite ? 'heart' : 'heart-outline'}
+              size={14}
+              color={isFavorite ? colors.invFg : colors.text}
+            />
+            <Text style={[styles.chipText, { color: isFavorite ? colors.invFg : colors.text }]}>
+              {isFavorite ? 'In My List' : 'My List'}
+            </Text>
+          </Pressable>
+        ) : null}
 
         <Pressable
           onPress={onMarkWatched}

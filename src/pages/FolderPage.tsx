@@ -1,12 +1,11 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { Movie, Progress } from '../api.ts';
 import {
   filterAndSortBrowseItems,
   groupBrowseItems,
-  type BrowseFilter,
-  type BrowseSort,
 } from '../catalog.ts';
-import { BrowseControls } from '../components/BrowseControls.tsx';
+import { BrowseControls, usePersistedBrowseState } from '../components/BrowseControls.tsx';
+import { ErrorBanner } from '../components/ErrorBanner.tsx';
 import { BrowseGrid } from '../components/MovieCard.tsx';
 import { Link } from '../router.tsx';
 
@@ -16,6 +15,7 @@ interface FolderPageProps {
   progress: Record<string, Progress>;
   favorites: Set<string>;
   error: string;
+  onDismissError: () => void;
   onFavorite: (movie: Movie) => void;
   onFavoriteGroup: (movies: Movie[], label: string) => void;
 }
@@ -26,11 +26,11 @@ export default function FolderPage({
   progress,
   favorites,
   error,
+  onDismissError,
   onFavorite,
   onFavoriteGroup,
 }: FolderPageProps) {
-  const [sort, setSort] = useState<BrowseSort>('title');
-  const [filter, setFilter] = useState<BrowseFilter>('all');
+  const { sort, filter, setSort, setFilter } = usePersistedBrowseState(`folder:${folder}`);
 
   const allItems = useMemo(
     () => groupBrowseItems(movies.filter((m) => m.folder === folder)),
@@ -43,11 +43,7 @@ export default function FolderPage({
 
   return (
     <div className="page">
-      {error && (
-        <div className="banner-error" role="alert">
-          {error}
-        </div>
-      )}
+      <ErrorBanner message={error} onDismiss={onDismissError} />
       <div className="page-head">
         <h1 className="page-title">{folder}</h1>
         {allItems.length > 0 && (

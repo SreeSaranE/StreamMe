@@ -1,4 +1,13 @@
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Switch,
+  Text,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   PLAYBACK_SPEEDS,
@@ -12,6 +21,7 @@ import {
 } from '@shared/preferences';
 import type { Movie } from '@shared/types';
 import { ErrorBanner } from '@/components/ErrorBanner';
+import { OfflineBanner } from '@/components/OfflineBanner';
 import { useAuth } from '@/context/AuthContext';
 import { useLibrary } from '@/context/LibraryContext';
 import { usePreferences } from '@/context/PreferencesContext';
@@ -47,7 +57,7 @@ function formatLastSynced(movies: Movie[]): string {
 
 export default function SettingsScreen() {
   const { session, signOut } = useAuth();
-  const { movies, syncing, error, sync } = useLibrary();
+  const { movies, offlineMode, syncing, error, sync } = useLibrary();
   const { prefs, colors, updatePrefs } = usePreferences();
 
   const countLabel = `${movies.length} video${movies.length === 1 ? '' : 's'}`;
@@ -59,7 +69,17 @@ export default function SettingsScreen() {
         <Text style={[styles.heading, { color: colors.text }]}>Settings</Text>
       </View>
 
-      <ScrollView contentContainerStyle={styles.content}>
+      <ScrollView
+        contentContainerStyle={styles.content}
+        refreshControl={
+          <RefreshControl
+            refreshing={syncing}
+            onRefresh={() => void sync(false)}
+            tintColor={colors.text}
+          />
+        }
+      >
+        <OfflineBanner />
         <ErrorBanner message={error} />
 
         <Text style={[styles.sectionLabel, { color: colors.muted }]}>Appearance</Text>
@@ -199,14 +219,14 @@ export default function SettingsScreen() {
 
         <Text style={[styles.sectionLabel, { color: colors.muted }]}>Library</Text>
         <View style={[styles.box, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <View style={styles.stackRow}>
-            <View>
-              <Text style={[styles.label, { color: colors.text }]}>Google Drive sync</Text>
-              <Text style={[styles.hint, { color: colors.muted }]}>
-                {countLabel} · Last synced {formatLastSynced(movies)}
-              </Text>
-            </View>
-            <View style={styles.actions}>
+          {offlineMode ? (
+            <View style={styles.stackRow}>
+              <View>
+                <Text style={[styles.label, { color: colors.text }]}>Offline mode</Text>
+                <Text style={[styles.hint, { color: colors.muted }]}>
+                  {movies.length} downloaded video{movies.length === 1 ? '' : 's'}
+                </Text>
+              </View>
               <Pressable
                 disabled={syncing}
                 onPress={() => void sync(false)}
@@ -222,18 +242,49 @@ export default function SettingsScreen() {
                 {syncing ? (
                   <ActivityIndicator size="small" color={colors.invFg} />
                 ) : (
-                  <Text style={[styles.btnText, { color: colors.invFg }]}>Sync now</Text>
+                  <Text style={[styles.btnText, { color: colors.invFg }]}>
+                    Switch to Online Mode
+                  </Text>
                 )}
               </Pressable>
-              <Pressable
-                disabled={syncing}
-                onPress={() => void sync(true)}
-                style={[styles.btn, { borderColor: colors.borderStrong, opacity: syncing ? 0.6 : 1 }]}
-              >
-                <Text style={[styles.btnText, { color: colors.text }]}>Refresh metadata</Text>
-              </Pressable>
             </View>
-          </View>
+          ) : (
+            <View style={styles.stackRow}>
+              <View>
+                <Text style={[styles.label, { color: colors.text }]}>Google Drive sync</Text>
+                <Text style={[styles.hint, { color: colors.muted }]}>
+                  {countLabel} · Last synced {formatLastSynced(movies)}
+                </Text>
+              </View>
+              <View style={styles.actions}>
+                <Pressable
+                  disabled={syncing}
+                  onPress={() => void sync(false)}
+                  style={[
+                    styles.btn,
+                    {
+                      backgroundColor: colors.invBg,
+                      borderColor: colors.invBg,
+                      opacity: syncing ? 0.6 : 1,
+                    },
+                  ]}
+                >
+                  {syncing ? (
+                    <ActivityIndicator size="small" color={colors.invFg} />
+                  ) : (
+                    <Text style={[styles.btnText, { color: colors.invFg }]}>Sync now</Text>
+                  )}
+                </Pressable>
+                <Pressable
+                  disabled={syncing}
+                  onPress={() => void sync(true)}
+                  style={[styles.btn, { borderColor: colors.borderStrong, opacity: syncing ? 0.6 : 1 }]}
+                >
+                  <Text style={[styles.btnText, { color: colors.text }]}>Refresh metadata</Text>
+                </Pressable>
+              </View>
+            </View>
+          )}
 
           <View style={[styles.stackRow, { borderTopWidth: 1, borderTopColor: colors.border }]}>
             <Text style={[styles.label, { color: colors.text }]}>Auto-sync on open</Text>

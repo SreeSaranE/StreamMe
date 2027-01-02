@@ -2,7 +2,6 @@ import { Ionicons } from '@expo/vector-icons';
 import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -17,6 +16,7 @@ import type {
   PlaybackSpeed,
   SubtitleTrack,
 } from '@shared/types';
+import { BottomSheetModal } from '@/components/ui/BottomSheetModal';
 import { usePreferences } from '@/context/PreferencesContext';
 import type { AudioChoice } from './types';
 
@@ -89,44 +89,48 @@ export function TracksModal({
 }: TracksModalProps) {
   const { colors } = usePreferences();
   const [customQuery, setCustomQuery] = useState('');
+  const [renderedPicker, setRenderedPicker] = useState<PlayerPicker | null>(picker);
 
   useEffect(() => {
     setCustomQuery('');
   }, [movieId]);
 
-  return (
-    <Modal
-      visible={picker !== null}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={onClose}
-    >
-      <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable
-          onPress={() => {}}
-          style={[
-            styles.sheet,
-            { backgroundColor: colors.surface, borderColor: colors.borderStrong },
-          ]}
-        >
-          <View style={[styles.header, { borderBottomColor: colors.border }]}>
-            <Text style={[styles.title, { color: colors.text }]}>
-              {picker ? PICKER_TITLES[picker] : ''}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Close menu"
-              hitSlop={8}
-              onPress={onClose}
-              style={styles.closeBtn}
-            >
-              <Ionicons name="close" size={20} color={colors.text} />
-            </Pressable>
-          </View>
+  useEffect(() => {
+    if (picker !== null) {
+      setRenderedPicker(picker);
+    }
+  }, [picker]);
 
-          <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
-            {picker === 'speed' ? (
+  const activePicker = picker ?? renderedPicker;
+
+  return (
+    <BottomSheetModal
+      visible={picker !== null}
+      onClose={onClose}
+      onDismissed={() => setRenderedPicker(null)}
+      backdropAccessibilityLabel="Close menu"
+      sheetStyle={[
+        styles.sheet,
+        { backgroundColor: colors.surface, borderColor: colors.borderStrong },
+      ]}
+    >
+      <View style={[styles.header, { borderBottomColor: colors.border }]}>
+        <Text style={[styles.title, { color: colors.text }]}>
+          {activePicker ? PICKER_TITLES[activePicker] : ''}
+        </Text>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Close menu"
+          hitSlop={8}
+          onPress={onClose}
+          style={styles.closeBtn}
+        >
+          <Ionicons name="close" size={20} color={colors.text} />
+        </Pressable>
+      </View>
+
+      <ScrollView contentContainerStyle={styles.body} keyboardShouldPersistTaps="handled">
+        {activePicker === 'speed' ? (
               <View style={styles.speedRow}>
                 {PLAYBACK_SPEEDS.map((spd) => {
                   const active = spd === speed;
@@ -153,7 +157,7 @@ export function TracksModal({
                   );
                 })}
               </View>
-            ) : picker === 'subtitles' ? (
+            ) : activePicker === 'subtitles' ? (
               <View style={styles.section}>
                 <Pressable
                   onPress={() => onSelectSubtitle(null)}
@@ -397,7 +401,7 @@ export function TracksModal({
                   </View>
                 ) : null}
               </View>
-            ) : picker === 'audio' ? (
+            ) : activePicker === 'audio' ? (
               <View style={styles.section}>
                 {audioChoices.map((choice) => {
                   const active = choice.key === selectedAudioKey;
@@ -427,26 +431,17 @@ export function TracksModal({
               </View>
             ) : null}
           </ScrollView>
-        </Pressable>
-      </Pressable>
-    </Modal>
+    </BottomSheetModal>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
   sheet: {
     width: '100%',
-    maxWidth: 400,
-    maxHeight: '85%',
-    borderRadius: 6,
+    borderTopLeftRadius: 12,
+    borderTopRightRadius: 12,
     borderWidth: 1,
+    borderBottomWidth: 0,
     overflow: 'hidden',
   },
   header: {

@@ -18,7 +18,12 @@ import {
 import { resolveSubtitles } from '@shared/playback';
 import type { Movie } from '@shared/types';
 import { DownloadOptionsModal } from '@/components/DownloadOptionsModal';
-import { fetchCachedSubtitles, fetchCachedSubtitleText } from '@/lib/api';
+import {
+  fetchCachedSubtitles,
+  fetchCachedSubtitleText,
+  getDriveToken,
+  isNetworkError,
+} from '@/lib/api';
 import {
   clearAllDownloadsOnDisk,
   deleteDownloadFiles,
@@ -39,7 +44,6 @@ import {
   type DownloadSelection,
 } from '@/lib/downloads';
 import { useAuth } from './AuthContext';
-import { useLibrary } from './LibraryContext';
 
 const KEEP_AWAKE_TAG = 'streamme-download';
 const PROGRESS_THROTTLE_MS = 250;
@@ -53,16 +57,13 @@ const STATUS_ORDER: Record<DownloadRecord['status'], number> = {
 };
 
 interface DownloadsContextValue {
-  downloads: Record<string, DownloadRecord>;
   downloadsList: DownloadRecord[];
   completedDownloads: DownloadRecord[];
   activeCount: number;
   totalBytesUsed: number;
-  loaded: boolean;
   getDownload: (driveFileId: string) => DownloadRecord | undefined;
   getCompletedDownload: (driveFileId: string) => DownloadRecord | undefined;
   openDownloadModal: (movie: Movie) => void;
-  startDownload: (movie: Movie, selection: DownloadSelection) => void;
   pauseDownload: (driveFileId: string) => Promise<void>;
   resumeDownload: (driveFileId: string) => void;
   cancelDownload: (driveFileId: string) => Promise<void>;
@@ -84,11 +85,9 @@ async function fileExists(uri: string): Promise<boolean> {
 
 export function DownloadsProvider({ children }: { children: ReactNode }) {
   const { session } = useAuth();
-  const { refreshDriveToken } = useLibrary();
   const userId = session?.user?.id ?? null;
 
   const [downloads, setDownloads] = useState<Record<string, DownloadRecord>>({});
-  const [loaded, setLoaded] = useState(false);
   const [modalState, setModalState] = useState<{
     movie: Movie;
     initialSelection?: DownloadSelection;
@@ -167,20 +166,17 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       } else {
         commitState({}, false);
       }
-      setLoaded(true);
       return;
     }
 
     hadUserRef.current = true;
     let active = true;
-    setLoaded(false);
 
     (async () => {
       const raw = await loadDownloadManifest();
       const reconciled = await reconcileDownloadsWithDisk(raw);
       if (!active) return;
       commitState(reconciled, true);
-      setLoaded(true);
     })();
 
     return () => {
@@ -249,7 +245,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
           return;
         }
 
-        let token = await refreshDriveToken(false);
+        let token = await getDriveToken(false);
         if (isAborted()) {
           await finishIfAborted();
           return;
@@ -297,7 +293,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
               if (resumeState && !retriedAuth) {
                 retriedAuth = true;
                 resumeState = undefined;
-                token = await refreshDriveToken(true, token.value);
+                token = await getDriveToken(true, token.value);
                 continue;
               }
               throw err;
@@ -315,7 +311,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
               retriedAuth = true;
               resumeState = undefined;
               await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
-              token = await refreshDriveToken(true, token.value);
+              token = await getDriveToken(true, token.value);
               continue;
             }
 
@@ -409,7 +405,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
                 headers: { Authorization: `Bearer ${token.value}` },
               });
               if (res.status === 401) {
-                token = await refreshDriveToken(true, token.value);
+                token = await getDriveToken(true, token.value);
                 res = await FileSystem.downloadAsync(driveMediaUrl(movie.poster_file_id), dest, {
                   headers: { Authorization: `Bearer ${token.value}` },
                 });
@@ -489,7 +485,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
                 headers: { Authorization: `Bearer ${token.value}` },
               });
               if (res.status === 401) {
-                token = await refreshDriveToken(true, token.value);
+                token = await getDriveToken(true, token.value);
                 res = await FileSystem.downloadAsync(driveMediaUrl(sub.id), dest, {
                   headers: { Authorization: `Bearer ${token.value}` },
                 });
@@ -601,7 +597,11 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         updateRecord(driveFileId, (prev) => ({
           ...prev,
           status: 'error',
-          error: e instanceof Error ? e.message : 'Download failed.',
+          error: isNetworkError(e)
+            ? 'No internet connection. Tap retry when back online.'
+            : e instanceof Error
+              ? e.message
+              : 'Download failed.',
         }));
       } finally {
         activePhaseRef.current = null;
@@ -613,7 +613,7 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
         processQueueRef.current();
       }
     },
-    [refreshDriveToken, removeRecord, updateRecord],
+    [removeRecord, updateRecord],
   );
 
   const processQueue = useCallback(() => {
@@ -928,16 +928,13 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<DownloadsContextValue>(
     () => ({
-      downloads,
       downloadsList,
       completedDownloads,
       activeCount,
       totalBytesUsed,
-      loaded,
       getDownload,
       getCompletedDownload,
       openDownloadModal,
-      startDownload,
       pauseDownload,
       resumeDownload,
       cancelDownload,
@@ -946,16 +943,13 @@ export function DownloadsProvider({ children }: { children: ReactNode }) {
       removeAllDownloads,
     }),
     [
-      downloads,
       downloadsList,
       completedDownloads,
       activeCount,
       totalBytesUsed,
-      loaded,
       getDownload,
       getCompletedDownload,
       openDownloadModal,
-      startDownload,
       pauseDownload,
       resumeDownload,
       cancelDownload,
